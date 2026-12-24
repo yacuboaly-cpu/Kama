@@ -69,6 +69,112 @@ async function getBearerHeader(): Promise<string> {
   return `Bearer ${token}`;
 }
 
+const IMAGE_PRESETS: Record<
+  'cover' | 'chapter' | 'avatar' | 'banner',
+  { maxWidth: number; maxHeight: number; quality: number }
+> = {
+  avatar: { maxWidth: 512, maxHeight: 512, quality: 0.82 },
+  cover: { maxWidth: 900, maxHeight: 1350, quality: 0.82 },
+  banner: { maxWidth: 1600, maxHeight: 900, quality: 0.82 },
+  // Preserve tall vertical webtoon strips while keeping speech bubbles crisp
+  chapter: { maxWidth: 1200, maxHeight: 4096, quality: 0.84 },
+};
+
+async function loadImageSource(file: File): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => bitmap.close(),
+      };
+    } catch {
+      // Fallback to HTMLImageElement below
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+      el.src = objectUrl;
+    });
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      cleanup: () => URL.revokeObjectURL(objectUrl),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
+
+async function optimizeImageForUpload(
+  file: File,
+  kind: 'cover' | 'chapter' | 'avatar' | 'banner',
+): Promise<{ blob: Blob; mimeType: string }> {
+  const fallback = { blob: file, mimeType: file.type };
+  if (typeof document === 'undefined') return fallback;
+
+  const preset = IMAGE_PRESETS[kind];
+  let loaded: Awaited<ReturnType<typeof loadImageSource>> | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+
+  try {
+    loaded = await loadImageSource(file);
+    const { source, width, height } = loaded;
+    if (!width || !height) return fallback;
+
+    const scale = Math.min(1, preset.maxWidth / width, preset.maxHeight / height);
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return fallback;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    const webpBlob = await new Promise<Blob | null>((resolve) => {
+      canvas!.toBlob((b) => resolve(b), 'image/webp', preset.quality);
+    });
+
+    if (!webpBlob || webpBlob.type !== 'image/webp' || webpBlob.size < 64) {
+      return fallback;
+    }
+
+    // Keep original if it was already smaller and didn't need resizing
+    if (scale === 1 && webpBlob.size >= file.size) {
+      return fallback;
+    }
+
+    return { blob: webpBlob, mimeType: 'image/webp' };
+  } catch {
+    return fallback;
+  } finally {
+    if (loaded) loaded.cleanup();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+}
+
 export async function uploadValidatedImage(
   file: File,
   kind: 'cover' | 'chapter' | 'avatar' | 'banner',
@@ -81,17 +187,24 @@ export async function uploadValidatedImage(
   if (file.size < 64) {
     throw new Error('Arquivo vazio ou corrompido.');
   }
-  if (file.size > maxMb * 1024 * 1024) {
-    throw new Error(`A imagem excede o limite configurado de ${maxMb} MB.`);
+  // Allow larger source photos to be compressed down while guarding browser memory
+  const rawLimitBytes = Math.max(maxMb, 20) * 1024 * 1024;
+  if (file.size > rawLimitBytes) {
+    throw new Error(`A imagem original é muito grande (máximo ${Math.max(maxMb, 20)} MB antes da compressão).`);
+  }
+
+  const optimized = await optimizeImageForUpload(file, kind);
+  if (optimized.blob.size > maxMb * 1024 * 1024) {
+    throw new Error(`A imagem excede o limite configurado de ${maxMb} MB mesmo após otimização.`);
   }
 
   const authHeader = await getBearerHeader();
-  const buffer = await file.arrayBuffer();
+  const buffer = await optimized.blob.arrayBuffer();
   const res = await fetch('/api/upload', {
     method: 'POST',
     headers: {
       Authorization: authHeader,
-      'Content-Type': file.type,
+      'Content-Type': optimized.mimeType,
       'X-Upload-Kind': kind,
     },
     body: buffer,
