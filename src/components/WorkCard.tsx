@@ -20,6 +20,8 @@ export function WorkCover({ title, authorName, format, coverUrl, className = '' 
         src={coverUrl}
         alt={`Capa de ${title}`}
         referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className={`w-full h-full object-cover ${className}`}
       />

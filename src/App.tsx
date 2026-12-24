@@ -1,16 +1,42 @@
+import { lazy, Suspense } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Navbar } from './components/Navbar';
 import { AppProvider, useApp } from './contexts/AppContext';
-import { AdminPage } from './pages/AdminPage';
-import { AuthPage } from './pages/AuthPage';
-import { AuthorPublicPage } from './pages/AuthorPublicPage';
-import { AuthorStudioPage } from './pages/AuthorStudioPage';
-import { CatalogPage } from './pages/CatalogPage';
 import { HomePage } from './pages/HomePage';
-import { ProfilePage } from './pages/ProfilePage';
-import { ReaderPage } from './pages/ReaderPage';
-import { WorkDetailPage } from './pages/WorkDetailPage';
+
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
+const AuthPage = lazy(() =>
+  import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })),
+);
+const AuthorPublicPage = lazy(() =>
+  import('./pages/AuthorPublicPage').then((m) => ({ default: m.AuthorPublicPage })),
+);
+const AuthorStudioPage = lazy(() =>
+  import('./pages/AuthorStudioPage').then((m) => ({ default: m.AuthorStudioPage })),
+);
+const CatalogPage = lazy(() =>
+  import('./pages/CatalogPage').then((m) => ({ default: m.CatalogPage })),
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
+const ReaderPage = lazy(() =>
+  import('./pages/ReaderPage').then((m) => ({ default: m.ReaderPage })),
+);
+const WorkDetailPage = lazy(() =>
+  import('./pages/WorkDetailPage').then((m) => ({ default: m.WorkDetailPage })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[55vh] flex items-center justify-center px-4">
+      <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-rose-500 animate-spin" aria-label="Carregando página" />
+    </div>
+  );
+}
 
 function AppRoutes() {
   const { route } = useApp();
@@ -43,7 +69,9 @@ function AppRoutes() {
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0B0C10] text-zinc-900 dark:text-[#F4F4F6] transition-colors duration-150">
       <Navbar />
-      <div className="flex-1">{page}</div>
+      <div className="flex-1">
+        <Suspense fallback={<RouteFallback />}>{page}</Suspense>
+      </div>
       <Footer />
     </div>
   );

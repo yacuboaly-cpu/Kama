@@ -1,9 +1,5 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import blueprint from '../../firebase-blueprint.json';
 import { auth } from './firebase';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const SLUG_PATTERN = /^[a-z0-9-]+$/;
@@ -234,9 +230,14 @@ export async function inspectAndUploadPdf(
 
   const buffer = await file.arrayBuffer();
 
-  // Verify PDF magic header and exact page count using pdfjs-dist
+  // Verify PDF magic header and exact page count using dynamically loaded pdfjs-dist
   let pageCount = 1;
   try {
+    const [pdfjsLib, workerMod] = await Promise.all([
+      import('pdfjs-dist/legacy/build/pdf.mjs'),
+      import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+    ]);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     const loadingTask = pdfjsLib.getDocument({ data: buffer.slice(0) });
     const pdfDoc = await loadingTask.promise;
     pageCount = pdfDoc.numPages;

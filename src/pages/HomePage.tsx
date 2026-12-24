@@ -267,6 +267,8 @@ export function HomePage() {
                         src={w.coverUrl || '/src/assets/images/cover_atelier_cinzas_1797483040116.jpg'}
                         alt={w.title}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     </div>
