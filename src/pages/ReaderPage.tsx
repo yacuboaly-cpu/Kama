@@ -24,7 +24,6 @@ import { useApp } from '../contexts/AppContext';
 import { ComicPageView } from '../components/ComicPageView';
 import { PdfChapterRenderer } from '../components/PdfChapterRenderer';
 import { ChapterComments } from '../components/ChapterComments';
-import { getDemoChaptersForWork } from '../data/demoWorks';
 import { db } from '../lib/firebase';
 import { Chapter } from '../types/platform';
 
@@ -68,12 +67,12 @@ export function ReaderPage({ workId, chapterId }: { workId: string; chapterId: s
           );
           const list: Chapter[] = [];
           snap.forEach((d) => list.push(d.data() as Chapter));
-          if (active) setChapters(list.length > 0 ? list : getDemoChaptersForWork(work!));
+          if (active) setChapters(list);
         } catch {
-          if (active) setChapters(getDemoChaptersForWork(work!));
+          if (active) setChapters([]);
         }
       } else {
-        if (active) setChapters(getDemoChaptersForWork(work!));
+        if (active) setChapters([]);
       }
       if (active) setLoading(false);
     }
@@ -175,10 +174,25 @@ export function ReaderPage({ workId, chapterId }: { workId: string; chapterId: s
     );
   }
 
-  if (loading || !chapter) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-[#07080B] text-zinc-400 flex items-center justify-center p-6 text-sm">
         Carregando capítulo...
+      </div>
+    );
+  }
+
+  if (!chapter) {
+    return (
+      <div className="min-h-screen bg-[#07080B] text-zinc-300 flex flex-col items-center justify-center p-6 gap-4 text-center">
+        <p className="text-sm">Este capítulo ainda não está disponível.</p>
+        <button
+          type="button"
+          onClick={() => navigate(`/obra/${work.id}`)}
+          className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-medium"
+        >
+          Voltar para a obra
+        </button>
       </div>
     );
   }

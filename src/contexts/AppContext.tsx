@@ -32,7 +32,7 @@ import {
   OperationType,
   testConnection,
 } from '../lib/firebase';
-import { DEFAULT_CATEGORIES, DEMO_WORKS } from '../data/demoWorks';
+import { DEFAULT_CATEGORIES } from '../data/demoWorks';
 import { SupportedLocale, TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import {
   Category,
@@ -666,15 +666,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authReady, isAdmin, isModerator, refreshCatalog]);
 
-  const works = useMemo(() => {
-    const merged = [...firestoreWorks];
-    for (const demo of DEMO_WORKS) {
-      if (!firestoreWorkIds.has(demo.id)) {
-        merged.push(demo);
-      }
-    }
-    return merged;
-  }, [firestoreWorks, firestoreWorkIds]);
+  const works = useMemo(() => firestoreWorks, [firestoreWorks]);
 
   const setBrightness = useCallback((val: number) => {
     const clamped = Math.max(40, Math.min(120, Math.round(val)));

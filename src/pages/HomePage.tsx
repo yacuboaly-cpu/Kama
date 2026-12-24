@@ -8,61 +8,61 @@ export function HomePage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [heroIndex, setHeroIndex] = useState(0);
 
-  const featuredWorks = useMemo(() => {
-    const feat = works.filter((w) => w.featured && w.moderationStatus === 'approved');
-    return feat.length > 0 ? feat : works.slice(0, 3);
-  }, [works]);
+  const approvedWorks = useMemo(
+    () => works.filter((w) => w.moderationStatus === 'approved'),
+    [works],
+  );
 
-  const activeHero = featuredWorks[heroIndex % featuredWorks.length] || works[0];
+  const featuredWorks = useMemo(() => {
+    const feat = approvedWorks.filter((w) => w.featured);
+    return feat.length > 0 ? feat : approvedWorks.slice(0, 3);
+  }, [approvedWorks]);
+
+  const activeHero = featuredWorks[heroIndex % Math.max(1, featuredWorks.length)] || approvedWorks[0];
 
   const recentReleases = useMemo(
     () =>
-      [...works]
-        .filter((w) => w.moderationStatus === 'approved')
+      [...approvedWorks]
         .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
         .slice(0, 6),
-    [works],
+    [approvedWorks],
   );
 
   const popularWorks = useMemo(
     () =>
-      [...works]
-        .filter((w) => w.moderationStatus === 'approved')
+      [...approvedWorks]
         .sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0))
         .slice(0, 6),
-    [works],
+    [approvedWorks],
   );
 
   const topRatedWorks = useMemo(
     () =>
-      [...works]
-        .filter((w) => w.moderationStatus === 'approved')
+      [...approvedWorks]
         .sort((a, b) => (b.ratingAvg || 0) - (a.ratingAvg || 0))
         .slice(0, 6),
-    [works],
+    [approvedWorks],
   );
 
   const recentUpdates = useMemo(
     () =>
-      [...works]
-        .filter((w) => w.moderationStatus === 'approved')
+      [...approvedWorks]
         .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
         .slice(0, 6),
-    [works],
+    [approvedWorks],
   );
 
   const recommendedWorks = useMemo(() => {
     const historyIds = Object.keys(history);
     if (historyIds.length === 0) {
-      return works.filter((w) => w.moderationStatus === 'approved').slice(1, 7);
+      return approvedWorks.slice(0, 6);
     }
     const readGenres = new Set<string>();
     historyIds.forEach((id) => {
-      const w = works.find((item) => item.id === id);
+      const w = approvedWorks.find((item) => item.id === id);
       w?.genres.forEach((g) => readGenres.add(g));
     });
-    const scored = works
-      .filter((w) => w.moderationStatus === 'approved')
+    const scored = approvedWorks
       .map((w) => ({
         work: w,
         score: w.genres.reduce((acc, g) => acc + (readGenres.has(g) ? 2 : 0), 0) + (w.ratingAvg || 0),
@@ -70,7 +70,7 @@ export function HomePage() {
       .sort((a, b) => b.score - a.score)
       .map((s) => s.work);
     return scored.slice(0, 6);
-  }, [works, history]);
+  }, [approvedWorks, history]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,7 +114,7 @@ export function HomePage() {
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={() => navigate(`/ler/${activeHero.id}/${activeHero.id}_ch_1`)}
+                    onClick={() => navigate(`/obra/${activeHero.id}`)}
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors min-h-[44px]"
                   >
                     <BookOpen className="w-4 h-4" />
@@ -200,99 +200,135 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Popular Works */}
-      <SectionGrid
-        title={t.home.popularTitle}
-        icon={<Flame className="w-4 h-4 text-rose-500" />}
-        onViewAll={() => navigate('/catalogo?ordenar=populares')}
-        viewAllLabel={t.home.viewAll}
-      >
-        {popularWorks.map((w) => (
-          <WorkCard key={w.id} work={w} />
-        ))}
-      </SectionGrid>
-
-      {/* Recent Updates (Compact list + cover) */}
-      <section className="space-y-5">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white">
-            {t.home.recentUpdatesTitle}
-          </h2>
-          <button
-            type="button"
-            onClick={() => navigate('/catalogo?ordenar=atualizados')}
-            className="text-xs font-semibold text-rose-500 hover:text-rose-400 transition-colors inline-flex items-center gap-1"
-          >
-            <span>{t.home.viewAll}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {recentUpdates.map((w) => (
+      {approvedWorks.length === 0 ? (
+        <section className="rounded-2xl border border-dashed border-zinc-300 dark:border-white/12 bg-zinc-50/50 dark:bg-[#13151C]/60 px-6 py-16 text-center space-y-4">
+          <BookOpen className="w-10 h-10 text-rose-500 mx-auto" />
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white">
+              Nenhuma obra publicada ainda
+            </h2>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              O catálogo está vazio e pronto para receber histórias reais. Publique sua primeira obra em imagens ou PDF pelo Estúdio de Autor.
+            </p>
+          </div>
+          <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
             <button
-              key={w.id}
               type="button"
-              onClick={() => navigate(`/obra/${w.id}`)}
-              className="flex items-center gap-4 p-3 rounded-xl bg-zinc-50 dark:bg-[#13151C] border border-zinc-200 dark:border-white/8 hover:border-rose-500/40 transition-colors text-left group"
+              onClick={() => navigate('/autores')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors min-h-[44px]"
             >
-              <div className="w-16 h-22 rounded-lg overflow-hidden shrink-0 bg-zinc-200 dark:bg-zinc-900">
-                <img
-                  src={w.coverUrl || '/src/assets/images/cover_atelier_cinzas_1797483040116.jpg'}
-                  alt={w.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="font-display text-sm font-semibold text-zinc-900 dark:text-white truncate group-hover:text-rose-500 transition-colors">
-                  {w.title}
-                </div>
-                <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                  {w.authorName}
-                </div>
-                <div className="text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
-                  Capítulo {w.chaptersCount} · {t.formats[w.format]}
-                </div>
-              </div>
+              <span>Publicar primeira obra</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
-          ))}
-        </div>
-      </section>
+          </div>
+        </section>
+      ) : (
+        <>
+          {/* Popular Works */}
+          {popularWorks.length > 0 && (
+            <SectionGrid
+              title={t.home.popularTitle}
+              icon={<Flame className="w-4 h-4 text-rose-500" />}
+              onViewAll={() => navigate('/catalogo?ordenar=populares')}
+              viewAllLabel={t.home.viewAll}
+            >
+              {popularWorks.map((w) => (
+                <WorkCard key={w.id} work={w} />
+              ))}
+            </SectionGrid>
+          )}
 
-      {/* Recent Releases */}
-      <SectionGrid
-        title={t.home.recentReleasesTitle}
-        onViewAll={() => navigate('/catalogo?ordenar=recentes')}
-        viewAllLabel={t.home.viewAll}
-      >
-        {recentReleases.map((w) => (
-          <WorkCard key={w.id} work={w} />
-        ))}
-      </SectionGrid>
+          {/* Recent Updates (Compact list + cover) */}
+          {recentUpdates.length > 0 && (
+            <section className="space-y-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white">
+                  {t.home.recentUpdatesTitle}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('/catalogo?ordenar=atualizados')}
+                  className="text-xs font-semibold text-rose-500 hover:text-rose-400 transition-colors inline-flex items-center gap-1"
+                >
+                  <span>{t.home.viewAll}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {recentUpdates.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => navigate(`/obra/${w.id}`)}
+                    className="flex items-center gap-4 p-3 rounded-xl bg-zinc-50 dark:bg-[#13151C] border border-zinc-200 dark:border-white/8 hover:border-rose-500/40 transition-colors text-left group"
+                  >
+                    <div className="w-16 h-22 rounded-lg overflow-hidden shrink-0 bg-zinc-200 dark:bg-zinc-900">
+                      <img
+                        src={w.coverUrl || '/src/assets/images/cover_atelier_cinzas_1797483040116.jpg'}
+                        alt={w.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="font-display text-sm font-semibold text-zinc-900 dark:text-white truncate group-hover:text-rose-500 transition-colors">
+                        {w.title}
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                        {w.authorName}
+                      </div>
+                      <div className="text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
+                        Capítulo {w.chaptersCount} · {t.formats[w.format]}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-      {/* Top Rated */}
-      <SectionGrid
-        title={t.home.topRatedTitle}
-        icon={<Star className="w-4 h-4 text-amber-400" />}
-        onViewAll={() => navigate('/catalogo?ordenar=avaliados')}
-        viewAllLabel={t.home.viewAll}
-      >
-        {topRatedWorks.map((w) => (
-          <WorkCard key={w.id} work={w} />
-        ))}
-      </SectionGrid>
+          {/* Recent Releases */}
+          {recentReleases.length > 0 && (
+            <SectionGrid
+              title={t.home.recentReleasesTitle}
+              onViewAll={() => navigate('/catalogo?ordenar=recentes')}
+              viewAllLabel={t.home.viewAll}
+            >
+              {recentReleases.map((w) => (
+                <WorkCard key={w.id} work={w} />
+              ))}
+            </SectionGrid>
+          )}
 
-      {/* Personalized Recommendations */}
-      <SectionGrid
-        title={t.home.recommendedTitle}
-        icon={<Sparkles className="w-4 h-4 text-rose-400" />}
-        onViewAll={() => navigate('/catalogo')}
-        viewAllLabel={t.home.viewAll}
-      >
-        {recommendedWorks.map((w) => (
-          <WorkCard key={w.id} work={w} />
-        ))}
-      </SectionGrid>
+          {/* Top Rated */}
+          {topRatedWorks.length > 0 && (
+            <SectionGrid
+              title={t.home.topRatedTitle}
+              icon={<Star className="w-4 h-4 text-amber-400" />}
+              onViewAll={() => navigate('/catalogo?ordenar=avaliados')}
+              viewAllLabel={t.home.viewAll}
+            >
+              {topRatedWorks.map((w) => (
+                <WorkCard key={w.id} work={w} />
+              ))}
+            </SectionGrid>
+          )}
+
+          {/* Personalized Recommendations */}
+          {recommendedWorks.length > 0 && (
+            <SectionGrid
+              title={t.home.recommendedTitle}
+              icon={<Sparkles className="w-4 h-4 text-rose-400" />}
+              onViewAll={() => navigate('/catalogo')}
+              viewAllLabel={t.home.viewAll}
+            >
+              {recommendedWorks.map((w) => (
+                <WorkCard key={w.id} work={w} />
+              ))}
+            </SectionGrid>
+          )}
+        </>
+      )}
     </main>
   );
 }

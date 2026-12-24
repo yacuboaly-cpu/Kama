@@ -23,7 +23,6 @@ import {
 } from 'firebase/firestore';
 import { useApp } from '../contexts/AppContext';
 import { WorkCover } from '../components/WorkCard';
-import { getDemoChaptersForWork } from '../data/demoWorks';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { generateSafeId, LIMITS, sanitizeText } from '../lib/validation';
 import { Chapter, ReportReason } from '../types/platform';
@@ -71,14 +70,14 @@ export function WorkDetailPage({ workId }: { workId: string }) {
           const loaded: Chapter[] = [];
           chSnap.forEach((d) => loaded.push(d.data() as Chapter));
           if (active) {
-            setChapters(loaded.length > 0 ? loaded : getDemoChaptersForWork(work!));
+            setChapters(loaded);
           }
         } catch (err) {
           console.warn('Erro ao carregar capítulos:', err);
-          if (active) setChapters(getDemoChaptersForWork(work!));
+          if (active) setChapters([]);
         }
       } else {
-        if (active) setChapters(getDemoChaptersForWork(work!));
+        if (active) setChapters([]);
       }
       if (active) setLoadingChapters(false);
     }

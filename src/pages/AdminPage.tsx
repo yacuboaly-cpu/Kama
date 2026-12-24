@@ -27,7 +27,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { useApp } from '../contexts/AppContext';
-import { DEFAULT_CATEGORIES, DEMO_WORKS, getDemoChaptersForWork } from '../data/demoWorks';
+import { DEFAULT_CATEGORIES } from '../data/demoWorks';
 import { auth, db, handleFirestoreError, OperationType, recordAuditLog } from '../lib/firebase';
 import { deleteUploadedAssets, generateSafeId, LIMITS, sanitizeText, slugify } from '../lib/validation';
 import {
@@ -169,59 +169,10 @@ export function AdminPage() {
           createdAt: serverTimestamp(),
         });
       }
-
-      for (const w of DEMO_WORKS) {
-        if (!firestoreWorkIds.has(w.id)) {
-          await setDoc(doc(db, 'works', w.id), {
-            id: w.id,
-            title: w.title,
-            authorId: firebaseUser.uid,
-            authorName: w.authorName,
-            synopsis: w.synopsis,
-            coverUrl: w.coverUrl || '/src/assets/images/cover_atelier_cinzas_1797483040116.jpg',
-            bannerUrl: w.bannerUrl || '',
-            format: w.format,
-            genres: w.genres,
-            ageRating: w.ageRating,
-            publicationStatus: w.publicationStatus,
-            moderationStatus: 'approved',
-            featured: w.featured,
-            chaptersCount: w.chaptersCount,
-            viewsCount: 0,
-            favoritesCount: 0,
-            ratingSum: 0,
-            ratingCount: 0,
-            ratingAvg: 0,
-            monetizationTier: w.monetizationTier,
-            coinPricePerChapter: w.coinPricePerChapter,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          const chs = getDemoChaptersForWork(w);
-          for (const ch of chs) {
-            await setDoc(doc(db, 'works', w.id, 'chapters', ch.id), {
-              id: ch.id,
-              workId: w.id,
-              authorId: firebaseUser.uid,
-              number: ch.number,
-              title: ch.title,
-              readingMode: ch.readingMode,
-              contentType: 'images',
-              pageCount: ch.pageUrls.length,
-              pageUrls: ch.pageUrls,
-              viewsCount: 0,
-              isLocked: false,
-              coinCost: 0,
-              publishedAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      }
       await refreshCatalog();
-      setFeedback('Catálogo inicial e categorias sincronizados no Firestore!');
+      setFeedback('Categorias padrão sincronizadas no Firestore!');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'works');
+      handleFirestoreError(err, OperationType.WRITE, 'categories');
     } finally {
       setSeeding(false);
     }
@@ -586,7 +537,7 @@ export function AdminPage() {
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-100 dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 hover:border-rose-500/40 text-xs font-semibold min-h-[40px]"
           >
             <Database className="w-4 h-4 text-rose-500" />
-            <span>{seeding ? 'Sincronizando...' : 'Sincronizar Catálogo Demo'}</span>
+            <span>{seeding ? 'Sincronizando...' : 'Sincronizar Categorias Padrão'}</span>
           </button>
         </div>
       </div>

@@ -3,20 +3,16 @@ import { ArrowLeft, ExternalLink, Heart, User as UserIcon } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { useApp } from '../contexts/AppContext';
 import { WorkCard } from '../components/WorkCard';
-import { DEMO_AUTHORS } from '../data/demoWorks';
 import { db } from '../lib/firebase';
 import { UserProfile } from '../types/platform';
 
 export function AuthorPublicPage({ authorId }: { authorId: string }) {
   const { works, navigate } = useApp();
-  const [author, setAuthor] = useState<UserProfile | null>(DEMO_AUTHORS[authorId] || null);
+  const [author, setAuthor] = useState<UserProfile | null>(null);
   const [supportMessage, setSupportMessage] = useState('');
 
   useEffect(() => {
-    if (DEMO_AUTHORS[authorId]) {
-      setAuthor(DEMO_AUTHORS[authorId]);
-      return;
-    }
+    setAuthor(null);
     getDoc(doc(db, 'users', authorId))
       .then((snap) => {
         if (snap.exists()) setAuthor(snap.data() as UserProfile);

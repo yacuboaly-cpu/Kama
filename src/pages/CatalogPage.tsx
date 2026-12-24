@@ -158,17 +158,21 @@ export function CatalogPage() {
 
       {/* Catalog Grid */}
       {filtered.length === 0 ? (
-        <div className="py-16 text-center space-y-3 rounded-2xl border border-dashed border-zinc-300 dark:border-white/10">
+        <div className="py-16 text-center space-y-3 rounded-2xl border border-dashed border-zinc-300 dark:border-white/10 px-6">
           <p className="text-base font-medium text-zinc-700 dark:text-zinc-300">
-            Nenhuma obra encontrada com esses filtros.
+            {queryText || selectedFormat !== 'all' || selectedGenre !== 'all' || selectedStatus !== 'all'
+              ? 'Nenhuma obra encontrada com esses filtros.'
+              : 'Nenhuma obra publicada no catálogo ainda.'}
           </p>
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition-colors"
-          >
-            Mostrar todas as obras
-          </button>
+          {(queryText || selectedFormat !== 'all' || selectedGenre !== 'all' || selectedStatus !== 'all') && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition-colors"
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-5">

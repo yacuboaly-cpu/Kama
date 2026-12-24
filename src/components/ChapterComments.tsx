@@ -15,7 +15,6 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { useApp } from '../contexts/AppContext';
-import { INITIAL_DEMO_COMMENTS } from '../data/demoWorks';
 import { auth, db, handleFirestoreError, OperationType, recordAuditLog } from '../lib/firebase';
 import { generateSafeId, LIMITS, sanitizeText } from '../lib/validation';
 import { ChapterComment } from '../types/platform';
@@ -80,10 +79,7 @@ export function ChapterComments({ workId, chapterId }: { workId: string; chapter
             ChapterComment[]
           >;
           const key = `${workId}:${chapterId}`;
-          const initial = INITIAL_DEMO_COMMENTS.filter(
-            (c) => c.workId === workId && c.chapterId === chapterId,
-          );
-          const combined = [...initial, ...(stored[key] || [])];
+          const combined = stored[key] || [];
           if (active) setComments(combined);
 
           const storedLikes = JSON.parse(localStorage.getItem(LOCAL_LIKES_KEY) || '{}');
