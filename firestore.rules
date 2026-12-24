@@ -1,0 +1,804 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Super Administrator identified strictly by verified email
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'yacuboaly@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isModerator() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/moderators/$(request.auth.uid));
+    }
+
+    function isModeratorWithChapterDelete() {
+      return isModerator() &&
+        get(/databases/$(database)/documents/moderators/$(request.auth.uid)).data.canDeleteChapters == true;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'role', 'suspended', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'bio', 'avatarUrl', 'authorBannerUrl', 'socialLink', 'role', 'canDeleteChapters', 'isProtectedSuperAdmin', 'suspended', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 40
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && (!('authorBannerUrl' in data) || (data.authorBannerUrl is string && data.authorBannerUrl.size() <= 500))
+        && (!('socialLink' in data) || (data.socialLink is string && data.socialLink.size() <= 200))
+        && data.role in ['reader', 'author', 'moderator', 'admin', 'super_admin']
+        && (!('canDeleteChapters' in data) || data.canDeleteChapters is bool)
+        && (!('isProtectedSuperAdmin' in data) || data.isProtectedSuperAdmin is bool)
+        && data.suspended is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'coinBalance', 'subscriptionTier', 'brightness', 'readingDirection', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'coinBalance', 'subscriptionTier', 'brightness', 'readingDirection', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.coinBalance is number && data.coinBalance >= 0
+        && data.subscriptionTier in ['free', 'plus', 'pro']
+        && data.brightness is number && data.brightness >= 40 && data.brightness <= 120
+        && data.readingDirection in ['vertical', 'ltr', 'rtl']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserFavorite(data) {
+      return data.keys().hasAll(['workId', 'workTitle', 'following', 'addedAt'])
+        && data.keys().hasOnly(['workId', 'workTitle', 'workCover', 'following', 'addedAt'])
+        && isValidId(data.workId)
+        && data.workTitle is string && data.workTitle.size() >= 1 && data.workTitle.size() <= 120
+        && (!('workCover' in data) || (data.workCover is string && data.workCover.size() <= 500))
+        && data.following is bool
+        && data.addedAt is timestamp;
+    }
+
+    function isValidReadingHistory(data) {
+      return data.keys().hasAll(['workId', 'workTitle', 'chapterId', 'chapterNumber', 'chapterTitle', 'pageIndex', 'totalPages', 'updatedAt'])
+        && data.keys().hasOnly(['workId', 'workTitle', 'workCover', 'chapterId', 'chapterNumber', 'chapterTitle', 'pageIndex', 'totalPages', 'updatedAt'])
+        && isValidId(data.workId)
+        && data.workTitle is string && data.workTitle.size() >= 1 && data.workTitle.size() <= 120
+        && (!('workCover' in data) || (data.workCover is string && data.workCover.size() <= 500))
+        && isValidId(data.chapterId)
+        && data.chapterNumber is number && data.chapterNumber >= 0
+        && data.chapterTitle is string && data.chapterTitle.size() >= 1 && data.chapterTitle.size() <= 120
+        && data.pageIndex is number && data.pageIndex >= 0
+        && data.totalPages is number && data.totalPages >= 1
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'isSuperAdmin', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'isSuperAdmin', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.isSuperAdmin is bool
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidModeratorRecord(data) {
+      return data.keys().hasAll(['uid', 'canDeleteChapters', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'canDeleteChapters', 'grantedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.canDeleteChapters is bool
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'order', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'description', 'order', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 50
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 50 && data.slug.matches('^[a-z0-9\\-]+$')
+        && (!('description' in data) || (data.description is string && data.description.size() <= 200))
+        && data.order is number && data.order >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWork(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'authorId', 'authorName', 'synopsis', 'coverUrl', 'format',
+          'genres', 'ageRating', 'publicationStatus', 'moderationStatus', 'featured',
+          'chaptersCount', 'viewsCount', 'favoritesCount', 'ratingSum', 'ratingCount',
+          'ratingAvg', 'monetizationTier', 'coinPricePerChapter', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'authorId', 'authorName', 'synopsis', 'coverUrl', 'bannerUrl', 'format',
+          'genres', 'ageRating', 'publicationStatus', 'moderationStatus', 'featured',
+          'chaptersCount', 'viewsCount', 'favoritesCount', 'ratingSum', 'ratingCount',
+          'ratingAvg', 'monetizationTier', 'coinPricePerChapter', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.synopsis is string && data.synopsis.size() >= 1 && data.synopsis.size() <= 2000
+        && data.coverUrl is string && data.coverUrl.size() >= 1 && data.coverUrl.size() <= 500
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 500))
+        && data.format in ['manga', 'manhwa', 'manhua', 'webtoon']
+        && data.genres is list && data.genres.size() >= 1 && data.genres.size() <= 5 && data.genres[0] is string
+        && data.ageRating in ['Livre', '+12', '+14', '+16', '+18']
+        && data.publicationStatus in ['ongoing', 'completed', 'hiatus']
+        && data.moderationStatus in ['pending', 'approved', 'rejected']
+        && data.featured is bool
+        && data.chaptersCount is number && data.chaptersCount >= 0
+        && data.viewsCount is number && data.viewsCount >= 0
+        && data.favoritesCount is number && data.favoritesCount >= 0
+        && data.ratingSum is number && data.ratingSum >= 0
+        && data.ratingCount is number && data.ratingCount >= 0
+        && data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5
+        && data.monetizationTier in ['free', 'freemium', 'premium']
+        && data.coinPricePerChapter is number && data.coinPricePerChapter >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChapter(data) {
+      return data.keys().hasAll([
+          'id', 'workId', 'authorId', 'number', 'title', 'readingMode',
+          'contentType', 'pageCount', 'pageUrls', 'viewsCount', 'isLocked',
+          'coinCost', 'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workId', 'authorId', 'number', 'title', 'readingMode',
+          'contentType', 'pdfUrl', 'pageCount', 'pageUrls', 'viewsCount',
+          'isLocked', 'coinCost', 'publishedAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.workId)
+        && isValidId(data.authorId)
+        && data.number is number && data.number >= 0
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.readingMode in ['vertical', 'horizontal']
+        && data.contentType in ['images', 'pdf']
+        && (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 500))
+        && data.pageCount is number && data.pageCount >= 1 && data.pageCount <= 500
+        && data.pageUrls is list && data.pageUrls.size() <= 100
+        && (
+          (data.contentType == 'images' && data.pageUrls.size() >= 1 && data.pageUrls[0] is string) ||
+          (data.contentType == 'pdf' && ('pdfUrl' in data) && data.pdfUrl.size() >= 5)
+        )
+        && data.viewsCount is number && data.viewsCount >= 0
+        && data.isLocked is bool
+        && data.coinCost is number && data.coinCost >= 0
+        && data.publishedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkRating(data) {
+      return data.keys().hasAll(['userId', 'workId', 'score', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'workId', 'score', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.workId)
+        && data.score is number && data.score >= 1 && data.score <= 5
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'id', 'workId', 'chapterId', 'userId', 'username', 'content',
+          'parentCommentId', 'likesCount', 'hidden', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workId', 'chapterId', 'userId', 'username', 'userAvatar', 'content',
+          'parentCommentId', 'likesCount', 'hidden', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.workId)
+        && isValidId(data.chapterId)
+        && isValidId(data.userId)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+        && (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 500))
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && data.parentCommentId is string && data.parentCommentId.size() <= 128
+        && data.likesCount is number && data.likesCount >= 0
+        && data.hidden is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommentLike(data) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'reporterId', 'reporterName', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'reporterId', 'reporterName', 'targetType', 'targetId', 'workId', 'reason', 'details', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.reporterId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
+        && data.targetType in ['work', 'comment', 'user']
+        && isValidId(data.targetId)
+        && (!('workId' in data) || (data.workId is string && data.workId.size() <= 128))
+        && data.reason in ['copyright', 'inappropriate', 'spam', 'harassment', 'other']
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 500
+        && data.status in ['open', 'resolved', 'dismissed']
+        && (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'workId', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 200))
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+        && data.action in [
+          'chapter_deleted', 'chapter_replaced', 'work_created', 'work_deleted',
+          'work_moderated', 'role_updated', 'user_suspended', 'settings_updated',
+          'comment_removed', 'report_resolved'
+        ]
+        && data.targetType in ['chapter', 'work', 'user', 'comment', 'report', 'settings', 'category']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && (!('workId' in data) || (data.workId is string && data.workId.size() <= 128))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll([
+          'id', 'siteName', 'maintenanceMode', 'allowRegistrations',
+          'maxImageSizeMb', 'maxPdfSizeMb', 'monetizationEnabled',
+          'creatorRevenueSharePct', 'adsEnabled', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'siteName', 'maintenanceMode', 'allowRegistrations',
+          'maxImageSizeMb', 'maxPdfSizeMb', 'monetizationEnabled',
+          'creatorRevenueSharePct', 'adsEnabled', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
+        && data.maintenanceMode is bool
+        && data.allowRegistrations is bool
+        && data.maxImageSizeMb is number && data.maxImageSizeMb >= 1 && data.maxImageSizeMb <= 20
+        && data.maxPdfSizeMb is number && data.maxPdfSizeMb >= 1 && data.maxPdfSizeMb <= 100
+        && data.monetizationEnabled is bool
+        && data.creatorRevenueSharePct is number && data.creatorRevenueSharePct >= 10 && data.creatorRevenueSharePct <= 95
+        && data.adsEnabled is bool
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if existing().role == 'author'
+        || (isSignedIn() && (existing().uid == request.auth.uid || isAdmin()));
+
+      // Self-registration is strictly locked to 'reader' (only verified Super Admin creates 'super_admin')
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().suspended == false
+        && (
+          (incoming().role == 'reader' && (!('isProtectedSuperAdmin' in incoming()) || incoming().isProtectedSuperAdmin == false) && (!('canDeleteChapters' in incoming()) || incoming().canDeleteChapters == false)) ||
+          (incoming().role == 'super_admin' && isSuperAdmin() && incoming().isProtectedSuperAdmin == true && incoming().canDeleteChapters == true)
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Super Admin can manage any non-protected user, and only Super Admin can touch Super Admin profile
+          isSuperAdmin() ||
+          // Regular Admin can suspend/edit non-super-admin users, but CANNOT promote to admin/super_admin or demote Super Admin
+          (
+            isAdmin()
+            && existing().role != 'super_admin'
+            && (!('isProtectedSuperAdmin' in existing()) || existing().isProtectedSuperAdmin == false)
+            && incoming().role in ['reader', 'author', 'moderator']
+            && (!('isProtectedSuperAdmin' in incoming()) || incoming().isProtectedSuperAdmin == false)
+          ) ||
+          // Owner updates own public profile (cannot self-promote to moderator/admin/super_admin)
+          (
+            isOwner(userId)
+            && existing().suspended == false
+            && incoming().suspended == existing().suspended
+            && (!('isProtectedSuperAdmin' in incoming()) || incoming().isProtectedSuperAdmin == existing().isProtectedSuperAdmin)
+            && (!('canDeleteChapters' in incoming()) || incoming().canDeleteChapters == existing().canDeleteChapters)
+            && (
+              (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'bio', 'avatarUrl', 'authorBannerUrl', 'socialLink', 'updatedAt'])) ||
+              (existing().role == 'reader' && incoming().role == 'author' && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+            )
+          )
+        );
+
+      // Super Admin account cannot be deleted by anyone
+      allow delete: if isSuperAdmin()
+        && isValidId(userId)
+        && existing().role != 'super_admin'
+        && (!('isProtectedSuperAdmin' in existing()) || existing().isProtectedSuperAdmin == false);
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().coinBalance == 0
+          && incoming().subscriptionTier == 'free'
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            isSuperAdmin() ||
+            (
+              isOwner(userId)
+              && incoming().coinBalance == existing().coinBalance
+              && incoming().subscriptionTier == existing().subscriptionTier
+              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'brightness', 'readingDirection', 'updatedAt'])
+            )
+          );
+        allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(docId);
+      }
+
+      match /favorites/{workId} {
+        allow get: if isValidId(userId) && isValidId(workId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(workId)
+          && isOwner(userId)
+          && isValidUserFavorite(incoming())
+          && incoming().workId == workId
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/works/$(workId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(workId)
+          && isOwner(userId)
+          && isValidUserFavorite(incoming())
+          && incoming().workId == existing().workId
+          && incoming().addedAt == existing().addedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['following', 'workTitle', 'workCover']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(workId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /history/{workId} {
+        allow get: if isValidId(userId) && isValidId(workId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(workId)
+          && isOwner(userId)
+          && isValidReadingHistory(incoming())
+          && incoming().workId == workId
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(workId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && isSuperAdmin();
+      // Super admin record is immutable and cannot be removed
+      allow delete: if isSuperAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && existing().isSuperAdmin == false;
+    }
+
+    match /moderators/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSuperAdmin()
+        && isValidId(userId)
+        && isValidModeratorRecord(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if existing().order >= 0;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'order']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /works/{workId} {
+      allow get: if isValidId(workId) && (
+        existing().moderationStatus == 'approved'
+        || (isSignedIn() && existing().authorId == request.auth.uid)
+        || isAdmin()
+        || isModerator()
+      );
+      allow list: if existing().moderationStatus == 'approved'
+        || (isSignedIn() && existing().authorId == request.auth.uid)
+        || isAdmin()
+        || isModerator();
+
+      allow create: if isVerifiedUser()
+        && isValidId(workId)
+        && isValidWork(incoming())
+        && incoming().id == workId
+        && (incoming().authorId == request.auth.uid || isSuperAdmin())
+        && incoming().chaptersCount == 0
+        && incoming().viewsCount == 0
+        && incoming().favoritesCount == 0
+        && incoming().ratingSum == 0
+        && incoming().ratingCount == 0
+        && incoming().ratingAvg == 0
+        && (incoming().featured == false || isAdmin())
+        && (incoming().moderationStatus == 'pending' || (incoming().moderationStatus == 'approved' && isAdmin()))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['author', 'admin', 'moderator']
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(workId)
+        && isValidWork(incoming())
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Author edits metadata
+          (
+            isOwner(existing().authorId)
+            && incoming().moderationStatus == existing().moderationStatus
+            && incoming().featured == existing().featured
+            && incoming().viewsCount == existing().viewsCount
+            && incoming().favoritesCount == existing().favoritesCount
+            && incoming().ratingSum == existing().ratingSum
+            && incoming().ratingCount == existing().ratingCount
+            && incoming().ratingAvg == existing().ratingAvg
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'authorName', 'synopsis', 'coverUrl', 'bannerUrl', 'format',
+              'genres', 'ageRating', 'publicationStatus', 'monetizationTier', 'coinPricePerChapter', 'updatedAt'
+            ])
+          ) ||
+          // Author, SuperAdmin, or authorized Moderator updates chaptersCount on chapter publish/delete
+          (
+            (isOwner(existing().authorId) || isModeratorWithChapterDelete())
+            && (incoming().chaptersCount == existing().chaptersCount + 1 || incoming().chaptersCount == existing().chaptersCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chaptersCount', 'updatedAt'])
+          ) ||
+          // Verified reader increments viewsCount
+          (
+            existing().moderationStatus == 'approved'
+            && incoming().viewsCount == existing().viewsCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+          ) ||
+          // Verified reader toggles favorite counter
+          (
+            existing().moderationStatus == 'approved'
+            && (incoming().favoritesCount == existing().favoritesCount + 1 || incoming().favoritesCount == existing().favoritesCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
+          ) ||
+          // Verified reader submits rating
+          (
+            existing().moderationStatus == 'approved'
+            && incoming().ratingCount >= existing().ratingCount
+            && incoming().ratingCount <= existing().ratingCount + 1
+            && incoming().ratingSum >= existing().ratingSum - 5
+            && incoming().ratingSum <= existing().ratingSum + 5
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'ratingAvg', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(workId) && isVerifiedUser() && (isSuperAdmin() || isAdmin() || isOwner(existing().authorId));
+
+      match /chapters/{chapterId} {
+        allow get: if isValidId(workId) && isValidId(chapterId) && (
+          get(/databases/$(database)/documents/works/$(workId)).data.moderationStatus == 'approved'
+          || (isSignedIn() && get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid)
+          || isAdmin()
+          || isModerator()
+        );
+        allow list: if isValidId(workId) && (
+          get(/databases/$(database)/documents/works/$(workId)).data.moderationStatus == 'approved'
+          || (isSignedIn() && get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid)
+          || isAdmin()
+          || isModerator()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(workId)
+          && isValidId(chapterId)
+          && isValidChapter(incoming())
+          && incoming().id == chapterId
+          && incoming().workId == workId
+          && (incoming().authorId == request.auth.uid || isSuperAdmin())
+          && incoming().viewsCount == 0
+          && incoming().publishedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/works/$(workId))
+          && (get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid || isSuperAdmin());
+
+        allow update: if isVerifiedUser()
+          && isValidId(workId)
+          && isValidId(chapterId)
+          && isValidChapter(incoming())
+          && incoming().id == existing().id
+          && incoming().workId == existing().workId
+          && incoming().authorId == existing().authorId
+          && incoming().publishedAt == existing().publishedAt
+          && incoming().updatedAt == request.time
+          && (
+            isSuperAdmin() ||
+            (
+              isOwner(existing().authorId)
+              && get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid
+              && incoming().viewsCount == existing().viewsCount
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'number', 'title', 'readingMode', 'contentType', 'pdfUrl', 'pageCount',
+                'pageUrls', 'isLocked', 'coinCost', 'updatedAt'
+              ])
+            ) ||
+            (
+              get(/databases/$(database)/documents/works/$(workId)).data.moderationStatus == 'approved'
+              && incoming().viewsCount == existing().viewsCount + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+            )
+          );
+
+        // Strict Chapter Deletion Policy (Requirement 13):
+        // 1. Author who published it (and owns parent work)
+        // 2. Super Administrator (yacuboaly@gmail.com)
+        // 3. Moderator ONLY if explicitly granted canDeleteChapters == true by Super Admin
+        // 4. Other authors & common users are strictly denied
+        allow delete: if isValidId(workId)
+          && isValidId(chapterId)
+          && isVerifiedUser()
+          && (
+            isSuperAdmin() ||
+            (
+              isOwner(existing().authorId) &&
+              get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid
+            ) ||
+            isModeratorWithChapterDelete()
+          );
+
+        match /comments/{commentId} {
+          allow get: if isValidId(workId) && isValidId(chapterId) && isValidId(commentId) && (
+            existing().hidden == false || isAdmin() || isModerator() || (isSignedIn() && isOwner(existing().userId))
+          );
+          allow list: if isValidId(workId) && isValidId(chapterId) && (
+            existing().hidden == false || isAdmin() || isModerator() || (isSignedIn() && existing().userId == request.auth.uid)
+          );
+
+          allow create: if isVerifiedUser()
+            && isValidId(workId)
+            && isValidId(chapterId)
+            && isValidId(commentId)
+            && isValidComment(incoming())
+            && incoming().id == commentId
+            && incoming().workId == workId
+            && incoming().chapterId == chapterId
+            && incoming().userId == request.auth.uid
+            && incoming().likesCount == 0
+            && incoming().hidden == false
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/works/$(workId)/chapters/$(chapterId))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false;
+
+          allow update: if isVerifiedUser()
+            && isValidId(workId)
+            && isValidId(chapterId)
+            && isValidId(commentId)
+            && isValidComment(incoming())
+            && incoming().id == existing().id
+            && incoming().workId == existing().workId
+            && incoming().chapterId == existing().chapterId
+            && incoming().userId == existing().userId
+            && incoming().parentCommentId == existing().parentCommentId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              isAdmin() ||
+              (
+                isModerator()
+                && incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'updatedAt'])
+              ) ||
+              (
+                isOwner(existing().userId)
+                && incoming().hidden == existing().hidden
+                && incoming().likesCount == existing().likesCount
+                && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])
+              ) ||
+              (
+                existing().hidden == false
+                && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+                && (
+                  (incoming().likesCount == existing().likesCount + 1 && existsAfter(/databases/$(database)/documents/works/$(workId)/chapters/$(chapterId)/comments/$(commentId)/likes/$(request.auth.uid))) ||
+                  (incoming().likesCount == existing().likesCount - 1 && !existsAfter(/databases/$(database)/documents/works/$(workId)/chapters/$(chapterId)/comments/$(commentId)/likes/$(request.auth.uid)))
+                )
+              )
+            );
+
+          allow delete: if isValidId(workId) && isValidId(chapterId) && isValidId(commentId) && (
+            isAdmin() || isModerator() || (isVerifiedUser() && isOwner(existing().userId))
+          );
+
+          match /likes/{userId} {
+            allow get: if isValidId(workId) && isValidId(chapterId) && isValidId(commentId) && isValidId(userId) && isSignedIn();
+            allow list: if isOwner(userId) || isAdmin();
+            allow create: if isVerifiedUser()
+              && isValidId(workId)
+              && isValidId(chapterId)
+              && isValidId(commentId)
+              && isValidId(userId)
+              && isOwner(userId)
+              && isValidCommentLike(incoming())
+              && incoming().userId == request.auth.uid
+              && incoming().createdAt == request.time
+              && exists(/databases/$(database)/documents/works/$(workId)/chapters/$(chapterId)/comments/$(commentId));
+            allow delete: if isVerifiedUser()
+              && isValidId(workId)
+              && isValidId(chapterId)
+              && isValidId(commentId)
+              && isValidId(userId)
+              && (isOwner(userId) || isAdmin());
+          }
+        }
+      }
+
+      match /ratings/{userId} {
+        allow get: if isValidId(workId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isVerifiedUser()
+          && isValidId(workId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidWorkRating(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().workId == workId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/works/$(workId));
+        allow delete: if isVerifiedUser() && isValidId(workId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || isModerator() || (isSignedIn() && isOwner(existing().reporterId)));
+      allow list: if isAdmin() || isModerator() || (isSignedIn() && existing().reporterId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && !('resolvedBy' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if (isAdmin() || isModerator())
+        && isValidId(reportId)
+        && existing().status == 'open'
+        && isValidReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedBy', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Immutable Administrative & Deletion Audit History
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          isModerator() ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'author'
+        );
+      allow update, delete: if false;
+    }
+
+    // Platform Global Configuration (Managed strictly by Super Admin)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isAdmin();
+      allow create, update: if isSuperAdmin()
+        && isValidId(settingId)
+        && isValidPlatformSettings(incoming())
+        && incoming().id == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

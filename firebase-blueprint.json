@@ -1,0 +1,350 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public user and author profile metadata without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "authorBannerUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "socialLink": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["reader", "author", "moderator", "admin", "super_admin"] },
+        "canDeleteChapters": { "type": "boolean" },
+        "isProtectedSuperAdmin": { "type": "boolean" },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "role", "suspended", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private user PII, preferences, and monetization wallet fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "coinBalance": { "type": "number" },
+        "subscriptionTier": { "type": "string", "enum": ["free", "plus", "pro"] },
+        "brightness": { "type": "number" },
+        "readingDirection": { "type": "string", "enum": ["vertical", "ltr", "rtl"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "coinBalance", "subscriptionTier", "brightness", "readingDirection", "updatedAt"]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "User favorite and followed work reference.",
+      "type": "object",
+      "properties": {
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workCover": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "following": { "type": "boolean" },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workId", "workTitle", "following", "addedAt"]
+    },
+    "ReadingHistoryEntry": {
+      "title": "ReadingHistoryEntry",
+      "description": "Auto-saved reading progress per work for a user.",
+      "type": "object",
+      "properties": {
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workCover": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterNumber": { "type": "number" },
+        "chapterTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "pageIndex": { "type": "number" },
+        "totalPages": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workId", "workTitle", "chapterId", "chapterNumber", "chapterTitle", "pageIndex", "totalPages", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator privilege document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "isSuperAdmin": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "isSuperAdmin", "grantedBy", "createdAt"]
+    },
+    "ModeratorRecord": {
+      "title": "ModeratorRecord",
+      "description": "Moderator permission record with explicit chapter-deletion flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "canDeleteChapters": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "canDeleteChapters", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Genre or category managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 50, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "order", "createdAt"]
+    },
+    "Work": {
+      "title": "Work",
+      "description": "Published manga, manhwa, manhua, or webtoon series.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "synopsis": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "bannerUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "format": { "type": "string", "enum": ["manga", "manhwa", "manhua", "webtoon"] },
+        "genres": { "type": "array" },
+        "ageRating": { "type": "string", "enum": ["Livre", "+12", "+14", "+16", "+18"] },
+        "publicationStatus": { "type": "string", "enum": ["ongoing", "completed", "hiatus"] },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "featured": { "type": "boolean" },
+        "chaptersCount": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "favoritesCount": { "type": "number" },
+        "ratingSum": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "ratingAvg": { "type": "number" },
+        "monetizationTier": { "type": "string", "enum": ["free", "freemium", "premium"] },
+        "coinPricePerChapter": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "authorId", "authorName", "synopsis", "coverUrl", "format",
+        "genres", "ageRating", "publicationStatus", "moderationStatus", "featured",
+        "chaptersCount", "viewsCount", "favoritesCount", "ratingSum", "ratingCount",
+        "ratingAvg", "monetizationTier", "coinPricePerChapter", "createdAt", "updatedAt"
+      ]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "Individual chapter belonging to a work (images or PDF).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "readingMode": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "contentType": { "type": "string", "enum": ["images", "pdf"] },
+        "pdfUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "pageCount": { "type": "number" },
+        "pageUrls": { "type": "array" },
+        "viewsCount": { "type": "number" },
+        "isLocked": { "type": "boolean" },
+        "coinCost": { "type": "number" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "workId", "authorId", "number", "title", "readingMode",
+        "contentType", "pageCount", "pageUrls", "viewsCount", "isLocked",
+        "coinCost", "publishedAt", "updatedAt"
+      ]
+    },
+    "WorkRating": {
+      "title": "WorkRating",
+      "description": "User 1-5 star rating for a work.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "score": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "workId", "score", "updatedAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Reader comment or reply on a chapter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "userAvatar": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "parentCommentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "likesCount": { "type": "number" },
+        "hidden": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "workId", "chapterId", "userId", "username", "content",
+        "parentCommentId", "likesCount", "hidden", "createdAt", "updatedAt"
+      ]
+    },
+    "CommentLike": {
+      "title": "CommentLike",
+      "description": "Like marker by user on a chapter comment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User-submitted moderation report for works, comments, or accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetType": { "type": "string", "enum": ["work", "comment", "user"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reason": { "type": "string", "enum": ["copyright", "inappropriate", "spam", "harassment", "other"] },
+        "details": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolvedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "reporterId", "reporterName", "targetType", "targetId",
+        "reason", "details", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and chapter-deletion audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "chapter_deleted", "chapter_replaced", "work_created", "work_deleted",
+            "work_moderated", "role_updated", "user_suspended", "settings_updated",
+            "comment_removed", "report_resolved"
+          ]
+        },
+        "targetType": { "type": "string", "enum": ["chapter", "work", "user", "comment", "report", "settings", "category"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorRole", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration, upload size limits, and monetization switches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "maintenanceMode": { "type": "boolean" },
+        "allowRegistrations": { "type": "boolean" },
+        "maxImageSizeMb": { "type": "number" },
+        "maxPdfSizeMb": { "type": "number" },
+        "monetizationEnabled": { "type": "boolean" },
+        "creatorRevenueSharePct": { "type": "number" },
+        "adsEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "siteName", "maintenanceMode", "allowRegistrations",
+        "maxImageSizeMb", "maxPdfSizeMb", "monetizationEnabled",
+        "creatorRevenueSharePct", "adsEnabled", "updatedBy", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user and author profiles (no PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private user PII, wallet balance, and reading settings."
+    },
+    "/users/{userId}/favorites/{workId}": {
+      "schema": { "$ref": "#/entities/UserFavorite" },
+      "description": "User favorite and followed works."
+    },
+    "/users/{userId}/history/{workId}": {
+      "schema": { "$ref": "#/entities/ReadingHistoryEntry" },
+      "description": "User auto-saved reading history."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Verified platform administrator records."
+    },
+    "/moderators/{userId}": {
+      "schema": { "$ref": "#/entities/ModeratorRecord" },
+      "description": "Moderator records with explicit chapter deletion permissions."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Platform genres and categories."
+    },
+    "/works/{workId}": {
+      "schema": { "$ref": "#/entities/Work" },
+      "description": "Published series catalog."
+    },
+    "/works/{workId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Chapters of a specific work (images or PDF)."
+    },
+    "/works/{workId}/ratings/{userId}": {
+      "schema": { "$ref": "#/entities/WorkRating" },
+      "description": "User ratings for a work."
+    },
+    "/works/{workId}/chapters/{chapterId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments and replies on a chapter."
+    },
+    "/works/{workId}/chapters/{chapterId}/comments/{commentId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/CommentLike" },
+      "description": "User likes on a chapter comment."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports submitted by users."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative and chapter-deletion audit history."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform configuration managed by super administrator."
+    }
+  }
+}

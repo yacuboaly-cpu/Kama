@@ -1,0 +1,6 @@
+{
+  "name": "Koma",
+  "description": "Plataforma internacional de leitura e publicação independente de mangás, manhwas, manhuas e webtoons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
