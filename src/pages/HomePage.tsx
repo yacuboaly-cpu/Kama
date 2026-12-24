@@ -1,12 +1,35 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Flame, Search, Sparkles, Star } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { WorkCard } from '../components/WorkCard';
+import { applyPageSeo, DEFAULT_SEO } from '../lib/seo';
 
 export function HomePage() {
   const { works, categories, history, navigate, t } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [heroIndex, setHeroIndex] = useState(0);
+
+  useEffect(() => {
+    const origin = window.location.origin;
+    applyPageSeo({
+      title: DEFAULT_SEO.title,
+      description: DEFAULT_SEO.description,
+      canonicalPath: '/',
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: 'Koma',
+        url: origin,
+        inLanguage: 'pt-BR',
+        description: DEFAULT_SEO.description,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${origin}/catalogo?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
+      },
+    });
+  }, []);
 
   const approvedWorks = useMemo(
     () => works.filter((w) => w.moderationStatus === 'approved'),

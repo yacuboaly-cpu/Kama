@@ -134,13 +134,340 @@ let currentLimits = loadLimits();
 // Initialize Firebase Admin solely for cryptographic ID Token verification (no IAM required)
 const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
 const firebaseConfig = fs.existsSync(firebaseConfigPath)
-  ? (JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as { projectId?: string })
+  ? (JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    })
   : {};
 
 const adminApp = getApps().length
   ? getApps()[0]
   : initializeApp({ projectId: firebaseConfig.projectId });
 const adminAuth = getAuth(adminApp);
+
+const WORK_ID_PATTERN = /^[a-zA-Z0-9_-]{1,120}$/;
+const SITEMAP_CACHE_TTL_MS = 5 * 60 * 1000;
+const WORK_SEO_CACHE_TTL_MS = 2 * 60 * 1000;
+
+interface SitemapWorkItem {
+  id: string;
+  lastmod?: string;
+}
+
+interface PublicWorkSeo {
+  id: string;
+  title: string;
+  synopsis: string;
+  authorName: string;
+  coverUrl: string;
+  genres: string[];
+  format: string;
+  ratingAvg: number;
+  ratingCount: number;
+  updatedAtIso?: string;
+}
+
+let sitemapCache: { items: SitemapWorkItem[]; expiresAt: number } | null = null;
+const workSeoCache = new Map<string, { data: PublicWorkSeo | null; expiresAt: number }>();
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeJsonForHtml(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function getRequestOrigin(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && isSafeHttpUrl(configured)) {
+    try {
+      const parsed = new URL(configured);
+      return `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      // Fallback to request headers
+    }
+  }
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  const rawHost = String(req.get('host') || `localhost:${PORT}`).trim();
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost) ? rawHost : `localhost:${PORT}`;
+  return `${proto}://${safeHost}`;
+}
+
+function getFirestoreRestBase(): string | null {
+  const projectId = firebaseConfig.projectId?.trim();
+  if (!projectId) return null;
+  const databaseId = firebaseConfig.firestoreDatabaseId?.trim() || '(default)';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents`;
+}
+
+type FirestoreFieldValue = {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+  arrayValue?: { values?: FirestoreFieldValue[] };
+};
+
+function fsStr(fields: Record<string, FirestoreFieldValue> | undefined, key: string): string {
+  return typeof fields?.[key]?.stringValue === 'string' ? fields[key].stringValue! : '';
+}
+
+function fsNum(fields: Record<string, FirestoreFieldValue> | undefined, key: string): number {
+  const field = fields?.[key];
+  if (typeof field?.doubleValue === 'number' && Number.isFinite(field.doubleValue)) {
+    return field.doubleValue;
+  }
+  if (typeof field?.integerValue === 'string') {
+    const parsed = Number(field.integerValue);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function fsStrArray(fields: Record<string, FirestoreFieldValue> | undefined, key: string): string[] {
+  const values = fields?.[key]?.arrayValue?.values;
+  if (!Array.isArray(values)) return [];
+  return values.map((v) => v.stringValue).filter((s): s is string => typeof s === 'string' && s.length > 0);
+}
+
+function fsIsoDate(fields: Record<string, FirestoreFieldValue> | undefined, key: string): string | undefined {
+  const raw = fields?.[key]?.timestampValue;
+  if (typeof raw !== 'string') return undefined;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? undefined : new Date(parsed).toISOString();
+}
+
+async function fetchApprovedWorksForSitemap(): Promise<SitemapWorkItem[]> {
+  if (sitemapCache && Date.now() < sitemapCache.expiresAt) {
+    return sitemapCache.items;
+  }
+
+  const base = getFirestoreRestBase();
+  if (!base) return [];
+
+  try {
+    const response = await fetch(`${base}:runQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'works' }],
+          select: {
+            fields: [{ fieldPath: 'updatedAt' }, { fieldPath: 'moderationStatus' }],
+          },
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'moderationStatus' },
+              op: 'EQUAL',
+              value: { stringValue: 'approved' },
+            },
+          },
+          limit: 500,
+        },
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!response.ok) {
+      console.warn('Firestore sitemap query failed:', response.status);
+      return sitemapCache?.items || [];
+    }
+
+    const rows = (await response.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, FirestoreFieldValue> };
+    }>;
+
+    const items: SitemapWorkItem[] = [];
+    for (const row of rows) {
+      const docName = row.document?.name || '';
+      const id = docName.split('/').pop() || '';
+      if (!WORK_ID_PATTERN.test(id)) continue;
+      if (fsStr(row.document?.fields, 'moderationStatus') !== 'approved') continue;
+      const updatedIso = fsIsoDate(row.document?.fields, 'updatedAt');
+      items.push({
+        id,
+        lastmod: updatedIso ? updatedIso.slice(0, 10) : undefined,
+      });
+    }
+
+    sitemapCache = { items, expiresAt: Date.now() + SITEMAP_CACHE_TTL_MS };
+    return items;
+  } catch (err) {
+    console.warn('Firestore sitemap query error:', err instanceof Error ? err.message : err);
+    return sitemapCache?.items || [];
+  }
+}
+
+async function fetchApprovedWorkById(workId: string): Promise<PublicWorkSeo | null> {
+  if (!WORK_ID_PATTERN.test(workId)) return null;
+
+  const cached = workSeoCache.get(workId);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.data;
+  }
+
+  const base = getFirestoreRestBase();
+  if (!base) return null;
+
+  try {
+    const response = await fetch(`${base}/works/${encodeURIComponent(workId)}`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) {
+      workSeoCache.set(workId, { data: null, expiresAt: Date.now() + WORK_SEO_CACHE_TTL_MS });
+      return null;
+    }
+
+    const doc = (await response.json()) as { fields?: Record<string, FirestoreFieldValue> };
+    const fields = doc.fields;
+    if (fsStr(fields, 'moderationStatus') !== 'approved') {
+      workSeoCache.set(workId, { data: null, expiresAt: Date.now() + WORK_SEO_CACHE_TTL_MS });
+      return null;
+    }
+
+    const title = fsStr(fields, 'title').trim();
+    if (!title) {
+      workSeoCache.set(workId, { data: null, expiresAt: Date.now() + WORK_SEO_CACHE_TTL_MS });
+      return null;
+    }
+
+    const data: PublicWorkSeo = {
+      id: workId,
+      title,
+      synopsis: fsStr(fields, 'synopsis').trim(),
+      authorName: fsStr(fields, 'authorName').trim(),
+      coverUrl: fsStr(fields, 'coverUrl').trim(),
+      genres: fsStrArray(fields, 'genres'),
+      format: fsStr(fields, 'format').trim(),
+      ratingAvg: fsNum(fields, 'ratingAvg'),
+      ratingCount: fsNum(fields, 'ratingCount'),
+      updatedAtIso: fsIsoDate(fields, 'updatedAt'),
+    };
+
+    if (workSeoCache.size >= 500) {
+      const oldestKey = workSeoCache.keys().next().value;
+      if (oldestKey) workSeoCache.delete(oldestKey);
+    }
+    workSeoCache.set(workId, { data, expiresAt: Date.now() + WORK_SEO_CACHE_TTL_MS });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function injectWorkSeoIntoHtml(html: string, work: PublicWorkSeo, origin: string): string {
+  const formatLabel = work.format ? work.format.charAt(0).toUpperCase() + work.format.slice(1) : 'Obra';
+  const title = `${work.title} — ${formatLabel} | Koma`;
+  const rawDesc =
+    work.synopsis.replace(/\s+/g, ' ').trim() ||
+    `Leia ${work.title} online na Koma. ${formatLabel} de ${work.authorName || 'autor independente'}.`;
+  const description = rawDesc.slice(0, 160);
+  const canonicalUrl = `${origin}/obra/${encodeURIComponent(work.id)}`;
+
+  let imageUrl = '';
+  if (work.coverUrl.startsWith('/')) {
+    imageUrl = `${origin}${work.coverUrl}`;
+  } else if (isSafeHttpUrl(work.coverUrl)) {
+    imageUrl = work.coverUrl;
+  }
+
+  const jsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ComicSeries',
+    name: work.title,
+    description,
+    url: canonicalUrl,
+    inLanguage: 'pt-BR',
+    ...(imageUrl ? { image: imageUrl } : {}),
+    ...(work.genres.length > 0 ? { genre: work.genres } : {}),
+    ...(work.authorName ? { author: { '@type': 'Person', name: work.authorName } } : {}),
+    ...(work.updatedAtIso ? { dateModified: work.updatedAtIso } : {}),
+    ...(work.ratingCount > 0
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: Number(work.ratingAvg.toFixed(1)),
+            ratingCount: Math.round(work.ratingCount),
+            bestRating: 5,
+            worstRating: 1,
+          },
+        }
+      : {}),
+  };
+
+  const eTitle = escapeHtml(title);
+  const eDesc = escapeHtml(description);
+  const eUrl = escapeHtml(canonicalUrl);
+
+  let output = html;
+  output = output.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${eTitle}</title>`);
+  output = output.replace(
+    /<meta\s+name="description"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => `<meta name="description" content="${eDesc}" />`,
+  );
+  output = output.replace(
+    /<meta\s+property="og:type"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => '<meta property="og:type" content="book" />',
+  );
+  output = output.replace(
+    /<meta\s+property="og:title"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => `<meta property="og:title" content="${eTitle}" />`,
+  );
+  output = output.replace(
+    /<meta\s+property="og:description"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => `<meta property="og:description" content="${eDesc}" />`,
+  );
+  output = output.replace(
+    /<meta\s+name="twitter:title"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => `<meta name="twitter:title" content="${eTitle}" />`,
+  );
+  output = output.replace(
+    /<meta\s+name="twitter:description"\s+content="[\s\S]*?"\s*\/?>/i,
+    () => `<meta name="twitter:description" content="${eDesc}" />`,
+  );
+
+  const extraHeadTags = [
+    `<link rel="canonical" href="${eUrl}" />`,
+    `<meta property="og:url" content="${eUrl}" />`,
+    ...(imageUrl
+      ? [
+          `<meta property="og:image" content="${escapeHtml(imageUrl)}" />`,
+          `<meta name="twitter:image" content="${escapeHtml(imageUrl)}" />`,
+        ]
+      : []),
+    `<script id="koma-jsonld" type="application/ld+json">${escapeJsonForHtml(jsonLd)}</script>`,
+  ].join('\n    ');
+
+  output = output.replace(/<\/head>/i, () => `    ${extraHeadTags}\n  </head>`);
+  return output;
+}
 
 interface AuthenticatedRequest extends Request {
   authUser?: {
@@ -458,6 +785,59 @@ async function startServer() {
     express.static(UPLOADS_DIR, { fallthrough: false }),
   );
 
+  // Dynamic SEO endpoints (served in both dev and production)
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const origin = getRequestOrigin(req);
+    const body = [
+      'User-agent: *',
+      'Allow: /',
+      'Allow: /catalogo',
+      'Allow: /obra/',
+      'Disallow: /admin',
+      'Disallow: /autores',
+      'Disallow: /perfil',
+      'Disallow: /entrar',
+      '',
+      `Sitemap: ${origin}/sitemap.xml`,
+      '',
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(body);
+  });
+
+  app.get('/sitemap.xml', async (req: Request, res: Response) => {
+    const origin = getRequestOrigin(req);
+    const works = await fetchApprovedWorksForSitemap();
+    const today = new Date().toISOString().slice(0, 10);
+
+    const entries: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
+      { loc: `${origin}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+      { loc: `${origin}/catalogo`, lastmod: today, changefreq: 'daily', priority: '0.9' },
+      ...works.map((work) => ({
+        loc: `${origin}/obra/${encodeURIComponent(work.id)}`,
+        lastmod: work.lastmod,
+        changefreq: 'weekly',
+        priority: '0.8',
+      })),
+    ];
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...entries.map((entry) => {
+        const lastmodTag = entry.lastmod ? `<lastmod>${escapeXml(entry.lastmod)}</lastmod>` : '';
+        return `  <url><loc>${escapeXml(entry.loc)}</loc>${lastmodTag}<changefreq>${entry.changefreq}</changefreq><priority>${entry.priority}</priority></url>`;
+      }),
+      '</urlset>',
+      '',
+    ].join('\n');
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(xml);
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -468,6 +848,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const indexPath = path.join(distDir, 'index.html');
+    const indexHtmlTemplate = fs.readFileSync(indexPath, 'utf8');
+
     app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
@@ -481,9 +864,25 @@ async function startServer() {
         maxAge: '1h',
       }),
     );
+
+    // Inject dynamic OpenGraph/canonical/JSON-LD tags server-side for crawlers & social previews
+    app.get('/obra/:workId', async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const workId = String(req.params.workId || '');
+      const work = await fetchApprovedWorkById(workId);
+      if (!work) {
+        res.send(indexHtmlTemplate);
+        return;
+      }
+      const origin = getRequestOrigin(req);
+      res.send(injectWorkSeoIntoHtml(indexHtmlTemplate, work, origin));
+    });
+
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(indexHtmlTemplate);
     });
   }
 

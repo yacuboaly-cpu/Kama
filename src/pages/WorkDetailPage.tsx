@@ -24,6 +24,7 @@ import {
 import { useApp } from '../contexts/AppContext';
 import { WorkCover } from '../components/WorkCard';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { applyPageSeo } from '../lib/seo';
 import { generateSafeId, LIMITS, sanitizeText } from '../lib/validation';
 import { Chapter, ReportReason } from '../types/platform';
 
@@ -109,6 +110,50 @@ export function WorkDetailPage({ workId }: { workId: string }) {
         .catch(() => {});
     }
   }, [work, firestoreWorkIds, firebaseUser]);
+
+  useEffect(() => {
+    if (!work) return;
+    const url = `${window.location.origin}/obra/${work.id}`;
+    const desc =
+      work.synopsis?.trim() ||
+      `Leia ${work.title}, ${t.formats[work.format]} de ${work.authorName}, online na Koma.`;
+    const jsonLd: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'ComicSeries',
+      name: work.title,
+      description: desc.slice(0, 300),
+      url,
+      inLanguage: 'pt-BR',
+      genre: work.genres,
+      author: {
+        '@type': 'Person',
+        name: work.authorName,
+      },
+      numberOfEpisodes: chapters.length || work.chaptersCount || 0,
+    };
+    if (work.coverUrl) {
+      jsonLd.image = new URL(work.coverUrl, window.location.origin).href;
+    }
+    if (work.ratingCount > 0 && work.ratingAvg > 0) {
+      jsonLd.aggregateRating = {
+        '@type': 'AggregateRating',
+        ratingValue: Number(work.ratingAvg.toFixed(1)),
+        ratingCount: work.ratingCount,
+        bestRating: 5,
+        worstRating: 1,
+      };
+    }
+
+    applyPageSeo({
+      title: `${work.title} — Ler ${t.formats[work.format]} na Koma`,
+      description: desc,
+      canonicalPath: `/obra/${work.id}`,
+      imageUrl: work.coverUrl,
+      ogType: 'book',
+      robots: work.moderationStatus === 'approved' ? 'index, follow' : 'noindex, nofollow',
+      jsonLd,
+    });
+  }, [work, chapters.length, t.formats]);
 
   if (!work) {
     return (

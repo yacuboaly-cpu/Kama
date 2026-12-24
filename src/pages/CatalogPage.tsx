@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { WorkCard } from '../components/WorkCard';
+import { applyPageSeo } from '../lib/seo';
 import { PublicationStatus, WorkFormat } from '../types/platform';
 
 type SortKey = 'populares' | 'avaliados' | 'recentes' | 'atualizados';
@@ -17,6 +18,18 @@ export function CatalogPage() {
   const [sortBy, setSortBy] = useState<SortKey>(
     (initialParams.get('ordenar') as SortKey) || 'populares',
   );
+
+  useEffect(() => {
+    const genreLabel = selectedGenre !== 'all' ? `${selectedGenre} — ` : '';
+    applyPageSeo({
+      title: `${genreLabel}Catálogo de Obras | Koma`,
+      description:
+        selectedGenre !== 'all'
+          ? `Explore mangás, manhwas, manhuas e webtoons de ${selectedGenre} publicados na plataforma Koma.`
+          : 'Explore o catálogo completo de mangás, manhwas, manhuas e webtoons independentes na Koma.',
+      canonicalPath: '/catalogo',
+    });
+  }, [selectedGenre]);
 
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();
