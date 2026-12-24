@@ -30,7 +30,6 @@ import {
   handleFirestoreError,
   isOfflineFirestoreError,
   OperationType,
-  testConnection,
 } from '../lib/firebase';
 import { DEFAULT_CATEGORIES } from '../data/demoWorks';
 import { SupportedLocale, TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
@@ -294,7 +293,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    testConnection();
     refreshPlatformSettings();
   }, [refreshPlatformSettings]);
 

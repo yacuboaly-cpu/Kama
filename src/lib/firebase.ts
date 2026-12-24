@@ -20,6 +20,7 @@ export const db = initializeFirestore(
   app,
   {
     experimentalAutoDetectLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 15 },
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId,
@@ -45,11 +46,11 @@ export function isOfflineFirestoreError(error: unknown): boolean {
 
 export async function testConnection(): Promise<boolean> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'settings', 'platform'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (isOfflineFirestoreError(error)) {
+      console.warn('Firestore temporariamente inacessível; operando em modo offline até reconectar.');
     }
     return false;
   }
