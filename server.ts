@@ -7,7 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const MIN_UPLOAD_BYTES = 64;
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const LIMITS_FILE = path.join(UPLOADS_DIR, '.platform-limits.json');
