@@ -29,7 +29,6 @@ export function ProfilePage() {
     works,
     navigate,
     logout,
-    becomeAuthor,
   } = useApp();
 
   const [tab, setTab] = useState<'history' | 'favorites' | 'account' | 'monetization'>('history');
@@ -144,16 +143,13 @@ export function ProfilePage() {
         <div className="flex flex-wrap items-center gap-2.5">
           {firebaseUser ? (
             <>
-              {!isAuthor && (
+              {isAuthor && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await becomeAuthor();
-                    navigate('/autores');
-                  }}
+                  onClick={() => navigate('/autores')}
                   className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors min-h-[40px]"
                 >
-                  Ativar Painel de Autor
+                  Estúdio de Autor
                 </button>
               )}
               {isAdmin && (

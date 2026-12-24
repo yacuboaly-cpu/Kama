@@ -737,6 +737,11 @@ export function AdminPage() {
       {/* Tab 2: Users, Authors, Moderators & Super Admin Protection */}
       {tab === 'users' && (
         <section className="space-y-3">
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-zinc-700 dark:text-zinc-200 leading-relaxed">
+            <strong>Publicação restrita:</strong> apenas administradores e contas definidas como{' '}
+            <strong>Autor</strong> podem enviar arquivos e publicar obras ou capítulos. Altere a função abaixo para
+            liberar ou revogar o acesso a qualquer momento.
+          </div>
           {usersList.map((u) => {
             const protectedAccount = Boolean(u.isProtectedSuperAdmin || u.role === 'super_admin');
             return (

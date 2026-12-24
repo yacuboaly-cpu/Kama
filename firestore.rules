@@ -352,17 +352,15 @@ service cloud.firestore {
             && incoming().role in ['reader', 'author', 'moderator']
             && (!('isProtectedSuperAdmin' in incoming()) || incoming().isProtectedSuperAdmin == false)
           ) ||
-          // Owner updates own public profile (cannot self-promote to moderator/admin/super_admin)
+          // Owner updates own public profile only (only Admin/Super Admin can grant or revoke author/moderator/admin roles)
           (
             isOwner(userId)
             && existing().suspended == false
             && incoming().suspended == existing().suspended
+            && incoming().role == existing().role
             && (!('isProtectedSuperAdmin' in incoming()) || incoming().isProtectedSuperAdmin == existing().isProtectedSuperAdmin)
             && (!('canDeleteChapters' in incoming()) || incoming().canDeleteChapters == existing().canDeleteChapters)
-            && (
-              (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'bio', 'avatarUrl', 'authorBannerUrl', 'socialLink', 'updatedAt'])) ||
-              (existing().role == 'reader' && incoming().role == 'author' && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
-            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'bio', 'avatarUrl', 'authorBannerUrl', 'socialLink', 'updatedAt'])
           )
         );
 
@@ -511,8 +509,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isSuperAdmin() ||
+          isAdmin() ||
           (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['author', 'admin', 'moderator']
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'author'
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false
           )
         );
@@ -597,7 +596,15 @@ service cloud.firestore {
           && incoming().publishedAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/works/$(workId))
-          && (get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid || isSuperAdmin());
+          && (get(/databases/$(database)/documents/works/$(workId)).data.authorId == request.auth.uid || isSuperAdmin() || isAdmin())
+          && (
+            isSuperAdmin() ||
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'author'
+              && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false
+            )
+          );
 
         allow update: if isVerifiedUser()
           && isValidId(workId)

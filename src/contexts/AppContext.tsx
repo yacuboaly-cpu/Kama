@@ -426,23 +426,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
     } else {
       finalProfile = profileSnap.data() as UserProfile;
-      // Automatically recognize existing studio authors if they already published works
-      if (finalProfile.role === 'reader' && !backendSuperAdmin) {
-        try {
-          const ownWorksSnap = await getDocs(
-            query(collection(db, 'works'), where('authorId', '==', user.uid), limit(1)),
-          );
-          if (!ownWorksSnap.empty) {
-            await updateDoc(userRef, {
-              role: 'author',
-              updatedAt: serverTimestamp(),
-            });
-            finalProfile = { ...finalProfile, role: 'author' };
-          }
-        } catch {
-          // Ignore non-fatal check
-        }
-      }
       // Ensure backend-verified super_admin has super_admin role & protection synced
       if (backendSuperAdmin && (finalProfile.role !== 'super_admin' || !finalProfile.isProtectedSuperAdmin)) {
         try {
@@ -817,57 +800,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [syncUserDocument, refreshUserCollections]);
 
   const becomeAuthor = useCallback(async () => {
-    const user = auth.currentUser;
-    const uid = user?.uid;
-    if (!user || !uid) {
-      throw new Error('Faça login com uma conta verificada para ativar o Estúdio de Autor.');
-    }
-    try {
-      await user.reload();
-      const tokenResult = await user.getIdTokenResult(true);
-      if (!user.emailVerified || !tokenResult.claims.email_verified) {
-        throw new Error('Confirme a verificação do seu e-mail e clique em atualizar antes de continuar.');
-      }
-
-      const userRef = doc(db, 'users', uid);
-      let snap = await getDoc(userRef);
-      if (!snap.exists()) {
-        const synced = await syncUserDocument(user);
-        if (!synced) {
-          throw new Error('Não foi possível sincronizar seu perfil agora. Tente novamente.');
-        }
-        snap = await getDoc(userRef);
-      }
-
-      if (!snap.exists()) {
-        throw new Error('Não foi possível criar seu perfil de usuário no banco de dados.');
-      }
-
-      const currentData = snap.data() as UserProfile;
-      if (currentData.role === 'reader') {
-        await updateDoc(userRef, {
-          role: 'author',
-          updatedAt: serverTimestamp(),
-        });
-        const updatedProfile = { ...currentData, role: 'author' as const };
-        writeCachedProfile(updatedProfile);
-        setUserProfile(updatedProfile);
-      } else {
-        writeCachedProfile(currentData);
-        setUserProfile(currentData);
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message.includes('Confirme a verificação') ||
-          err.message.includes('Não foi possível sincronizar') ||
-          err.message.includes('Não foi possível criar'))
-      ) {
-        throw err;
-      }
-      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
-    }
-  }, [syncUserDocument]);
+    throw new Error(
+      'Por enquanto, apenas administradores e contas aprovadas pelo administrador podem publicar na Koma.',
+    );
+  }, []);
 
   // Mirrors Firestore strict chapter deletion permissions (Requirement 13)
   const canUserDeleteChapter = useCallback(
@@ -883,11 +819,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, isSuperAdmin, isModerator, canDeleteChapters],
   );
 
-  const hasOwnWorks = useMemo(
-    () => Boolean(firebaseUser && firestoreWorks.some((w) => w.authorId === firebaseUser.uid)),
-    [firebaseUser, firestoreWorks],
-  );
-  const isAuthor = isSuperAdmin || isAdmin || userProfile?.role === 'author' || hasOwnWorks;
+  const isAuthor = isSuperAdmin || isAdmin || (userProfile?.role === 'author' && !userProfile?.suspended);
   const t = TRANSLATIONS[locale];
 
   const value = useMemo<AppContextValue>(

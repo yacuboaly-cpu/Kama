@@ -60,7 +60,6 @@ export function AuthorStudioPage() {
     works,
     firestoreWorkIds,
     categories,
-    becomeAuthor,
     canUserDeleteChapter,
     refreshCatalog,
     refreshAuthSession,
@@ -211,36 +210,44 @@ export function AuthorStudioPage() {
       <main className="max-w-2xl mx-auto px-4 py-16 text-center space-y-5">
         <PenTool className="w-10 h-10 text-rose-500 mx-auto" />
         <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-zinc-900 dark:text-white">
-          Publique suas histórias na Koma
+          Publicação restrita a autores aprovados
         </h1>
         <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-lg mx-auto leading-relaxed">
-          Ative seu perfil de criador com um clique para enviar capas, publicar capítulos em imagens ou PDF e acompanhar leituras.
+          Por enquanto, apenas administradores e contas aprovadas pelo administrador podem publicar obras e capítulos na Koma.
+          {userProfile?.username && (
+            <>
+              {' '}
+              Se você já pediu autorização, aguarde o administrador alterar o perfil{' '}
+              <strong className="text-zinc-900 dark:text-white">{userProfile.username}</strong> para{' '}
+              <strong className="text-zinc-900 dark:text-white">Autor</strong>.
+            </>
+          )}
         </p>
-        {errorMsg && (
-          <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-4 py-2.5 max-w-md mx-auto">
-            {errorMsg}
+        {statusMsg && (
+          <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-4 py-2.5 max-w-md mx-auto">
+            {statusMsg}
           </p>
         )}
-        <button
-          type="button"
-          onClick={async () => {
-            setErrorMsg('');
-            setStatusMsg('');
-            try {
-              await becomeAuthor();
-              setStatusMsg('Estúdio de Autor ativado com sucesso!');
-            } catch (err) {
-              setErrorMsg(
-                err instanceof Error
-                  ? err.message
-                  : 'Não foi possível ativar o Estúdio de Autor agora.',
-              );
-            }
-          }}
-          className="px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors min-h-[44px]"
-        >
-          Ativar Estúdio de Autor
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={async () => {
+              setStatusMsg('');
+              await refreshAuthSession();
+              setStatusMsg('Permissões atualizadas. Se você ainda não tem acesso, peça aprovação ao administrador.');
+            }}
+            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors min-h-[44px]"
+          >
+            Atualizar permissão
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="px-5 py-2.5 rounded-xl border border-zinc-200 dark:border-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 text-sm font-semibold transition-colors min-h-[44px]"
+          >
+            Voltar ao início
+          </button>
+        </div>
       </main>
     );
   }

@@ -475,7 +475,32 @@ interface AuthenticatedRequest extends Request {
     email: string;
     emailVerified: boolean;
     isSuperAdmin: boolean;
+    idToken: string;
   };
+}
+
+async function canUserPublishWithToken(
+  authUser: NonNullable<AuthenticatedRequest['authUser']>,
+): Promise<boolean> {
+  if (authUser.isSuperAdmin) return true;
+  const base = getFirestoreRestBase();
+  if (!base) return false;
+  try {
+    const response = await fetch(`${base}/users/${encodeURIComponent(authUser.uid)}`, {
+      headers: { Authorization: `Bearer ${authUser.idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return false;
+    const doc = (await response.json()) as {
+      fields?: Record<string, FirestoreFieldValue & { booleanValue?: boolean }>;
+    };
+    const role = fsStr(doc.fields, 'role');
+    const suspended = Boolean(doc.fields?.suspended?.booleanValue);
+    if (suspended) return false;
+    return role === 'author' || role === 'admin' || role === 'super_admin';
+  } catch {
+    return false;
+  }
 }
 
 async function requireVerifiedUser(
@@ -507,6 +532,7 @@ async function requireVerifiedUser(
       email,
       emailVerified,
       isSuperAdmin: email === SUPER_ADMIN_EMAIL,
+      idToken: token,
     };
     next();
   } catch {
@@ -688,6 +714,17 @@ async function startServer() {
         ? rawKind
         : 'asset';
 
+      if (safeKind !== 'avatar') {
+        const allowedToPublish = await canUserPublishWithToken(req.authUser!);
+        if (!allowedToPublish) {
+          res.status(403).json({
+            error:
+              'Apenas administradores e autores aprovados pelo administrador podem enviar arquivos de publicação.',
+          });
+          return;
+        }
+      }
+
       const supabaseCfg = getSupabaseStorageConfig();
       if (supabaseCfg) {
         try {
@@ -735,6 +772,7 @@ async function startServer() {
     requireVerifiedUser,
     async (req: AuthenticatedRequest, res: Response) => {
       const urls = Array.isArray(req.body?.urls) ? req.body.urls : [];
+      const allowedToPublish = await canUserPublishWithToken(req.authUser!);
       const supabaseCfg = getSupabaseStorageConfig();
       const supabasePublicPrefix = supabaseCfg
         ? `${supabaseCfg.url}/storage/v1/object/public/${encodeURIComponent(supabaseCfg.bucket)}/`
@@ -749,6 +787,7 @@ async function startServer() {
         if (rawUrl.startsWith('/uploads/')) {
           const baseName = rawUrl.slice('/uploads/'.length);
           if (!/^[a-z]+_[a-f0-9-]+\.(jpg|png|webp|pdf)$/i.test(baseName)) continue;
+          if (!allowedToPublish && !baseName.startsWith('avatar_')) continue;
           const target = path.resolve(UPLOADS_DIR, baseName);
           if (target.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(target)) {
             fs.unlinkSync(target);
@@ -759,6 +798,7 @@ async function startServer() {
 
         if (supabasePublicPrefix && rawUrl.startsWith(supabasePublicPrefix)) {
           const relPath = rawUrl.slice(supabasePublicPrefix.length).split('?')[0];
+          if (!allowedToPublish && !relPath.startsWith('avatar/')) continue;
           if (SUPABASE_OBJECT_PATH_PATTERN.test(relPath)) {
             supabasePaths.push(relPath);
           }
