@@ -33,7 +33,180 @@ function getSupabaseStorageConfig(): { url: string; serviceRoleKey: string; buck
   }
 }
 
-const SUPABASE_OBJECT_PATH_PATTERN = /^(cover|chapter|pdf|avatar|banner|asset)\/[a-f0-9-]+\.(jpg|png|webp|pdf)$/i;
+const MEDIA_OBJECT_PATH_PATTERN = /^(cover|chapter|pdf|avatar|banner|asset)\/[a-f0-9-]+\.(jpg|png|webp|pdf)$/i;
+
+interface R2StorageConfig {
+  accountId: string;
+  endpointHost: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+  publicUrl: string;
+}
+
+function getR2StorageConfig(): R2StorageConfig | null {
+  const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+  const bucket = (process.env.R2_BUCKET || '').trim();
+  const rawPublicUrl = (process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !rawPublicUrl) return null;
+  if (!/^[a-f0-9]{16,64}$/i.test(accountId)) return null;
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/i.test(bucket)) return null;
+
+  try {
+    const parsed = new URL(rawPublicUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const cleanBase = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`;
+    return {
+      accountId,
+      endpointHost: `${accountId}.r2.cloudflarestorage.com`,
+      accessKeyId,
+      secretAccessKey,
+      bucket,
+      publicUrl: cleanBase,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function sha256Hex(data: Buffer | string): string {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return crypto.createHmac('sha256', key).update(data).digest();
+}
+
+function signR2Request(params: {
+  cfg: R2StorageConfig;
+  method: 'PUT' | 'DELETE';
+  objectPath: string;
+  payloadHash: string;
+  contentType?: string;
+  cacheControl?: string;
+}): { url: string; headers: Record<string, string> } {
+  const { cfg, method, objectPath, payloadHash, contentType, cacheControl } = params;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const region = 'auto';
+  const service = 's3';
+
+  const encodedBucket = encodeURIComponent(cfg.bucket);
+  const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+  const canonicalUri = `/${encodedBucket}/${encodedPath}`;
+
+  const headersToSign: Record<string, string> = {
+    host: cfg.endpointHost,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  if (contentType) headersToSign['content-type'] = contentType;
+  if (cacheControl) headersToSign['cache-control'] = cacheControl;
+
+  const sortedKeys = Object.keys(headersToSign).sort();
+  const canonicalHeaders = sortedKeys.map((k) => `${k}:${headersToSign[k]}\n`).join('');
+  const signedHeaders = sortedKeys.join(';');
+
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${cfg.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = hmacSha256(kSigning, stringToSign).toString('hex');
+
+  const authorization = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const headers: Record<string, string> = {
+    Authorization: authorization,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  if (contentType) headers['Content-Type'] = contentType;
+  if (cacheControl) headers['Cache-Control'] = cacheControl;
+
+  return {
+    url: `https://${cfg.endpointHost}${canonicalUri}`,
+    headers,
+  };
+}
+
+async function uploadToR2Storage(
+  cfg: R2StorageConfig,
+  objectPath: string,
+  buf: Buffer,
+  contentType: string,
+): Promise<string> {
+  const payloadHash = sha256Hex(buf);
+  const signed = signR2Request({
+    cfg,
+    method: 'PUT',
+    objectPath,
+    payloadHash,
+    contentType,
+    cacheControl: 'public, max-age=31536000, immutable',
+  });
+
+  const response = await fetch(signed.url, {
+    method: 'PUT',
+    headers: signed.headers,
+    body: new Uint8Array(buf),
+    signal: AbortSignal.timeout(60000),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    console.error('Cloudflare R2 upload error:', response.status, errText.slice(0, 300));
+    throw new Error(`Falha ao gravar arquivo no Cloudflare R2 (${response.status}).`);
+  }
+
+  return `${cfg.publicUrl}/${objectPath}`;
+}
+
+async function deleteFromR2Storage(cfg: R2StorageConfig, objectPaths: string[]): Promise<number> {
+  if (objectPaths.length === 0) return 0;
+  const emptyHash = sha256Hex('');
+  const results = await Promise.allSettled(
+    objectPaths.map(async (objectPath) => {
+      const signed = signR2Request({
+        cfg,
+        method: 'DELETE',
+        objectPath,
+        payloadHash: emptyHash,
+      });
+      const response = await fetch(signed.url, {
+        method: 'DELETE',
+        headers: signed.headers,
+        signal: AbortSignal.timeout(15000),
+      });
+      return response.ok || response.status === 204;
+    }),
+  );
+  let removed = 0;
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value) removed += 1;
+  }
+  return removed;
+}
 
 function buildSupabaseAuthHeaders(serviceRoleKey: string): Record<string, string> {
   // Legacy service_role keys are JWTs (start with "eyJ") and accept Bearer auth.
@@ -623,10 +796,15 @@ async function startServer() {
   });
 
   app.get('/api/config/upload-limits', (_req: Request, res: Response) => {
+    const storage = getR2StorageConfig()
+      ? 'r2'
+      : getSupabaseStorageConfig()
+        ? 'supabase'
+        : 'local';
     res.json({
       maxImageSizeMb: currentLimits.maxImageSizeMb,
       maxPdfSizeMb: currentLimits.maxPdfSizeMb,
-      storage: getSupabaseStorageConfig() ? 'supabase' : 'local',
+      storage,
     });
   });
 
@@ -725,6 +903,27 @@ async function startServer() {
         }
       }
 
+      const r2Cfg = getR2StorageConfig();
+      if (r2Cfg) {
+        try {
+          const objectPath = `${safeKind}/${crypto.randomUUID()}${detected.ext}`;
+          const publicUrl = await uploadToR2Storage(r2Cfg, objectPath, buf, detected.mime);
+          res.status(201).json({
+            url: publicUrl,
+            mimeType: detected.mime,
+            fileType: detected.kind,
+            sizeBytes: buf.length,
+            storage: 'r2',
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Erro ao enviar arquivo para o Cloudflare R2.',
+          });
+          return;
+        }
+      }
+
       const supabaseCfg = getSupabaseStorageConfig();
       if (supabaseCfg) {
         try {
@@ -773,12 +972,15 @@ async function startServer() {
     async (req: AuthenticatedRequest, res: Response) => {
       const urls = Array.isArray(req.body?.urls) ? req.body.urls : [];
       const allowedToPublish = await canUserPublishWithToken(req.authUser!);
+      const r2Cfg = getR2StorageConfig();
+      const r2PublicPrefix = r2Cfg ? `${r2Cfg.publicUrl}/` : '';
       const supabaseCfg = getSupabaseStorageConfig();
       const supabasePublicPrefix = supabaseCfg
         ? `${supabaseCfg.url}/storage/v1/object/public/${encodeURIComponent(supabaseCfg.bucket)}/`
         : '';
 
       let removed = 0;
+      const r2Paths: string[] = [];
       const supabasePaths: string[] = [];
 
       for (const rawUrl of urls.slice(0, 100)) {
@@ -796,13 +998,26 @@ async function startServer() {
           continue;
         }
 
+        if (r2PublicPrefix && rawUrl.startsWith(r2PublicPrefix)) {
+          const relPath = rawUrl.slice(r2PublicPrefix.length).split('?')[0];
+          if (!allowedToPublish && !relPath.startsWith('avatar/')) continue;
+          if (MEDIA_OBJECT_PATH_PATTERN.test(relPath)) {
+            r2Paths.push(relPath);
+          }
+          continue;
+        }
+
         if (supabasePublicPrefix && rawUrl.startsWith(supabasePublicPrefix)) {
           const relPath = rawUrl.slice(supabasePublicPrefix.length).split('?')[0];
           if (!allowedToPublish && !relPath.startsWith('avatar/')) continue;
-          if (SUPABASE_OBJECT_PATH_PATTERN.test(relPath)) {
+          if (MEDIA_OBJECT_PATH_PATTERN.test(relPath)) {
             supabasePaths.push(relPath);
           }
         }
+      }
+
+      if (r2Cfg && r2Paths.length > 0) {
+        removed += await deleteFromR2Storage(r2Cfg, r2Paths);
       }
 
       if (supabaseCfg && supabasePaths.length > 0) {

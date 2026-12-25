@@ -3,6 +3,7 @@ import { Filter, Search, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { WorkCard } from '../components/WorkCard';
 import { applyPageSeo } from '../lib/seo';
+import { searchWorks } from '../lib/search';
 import { PublicationStatus, WorkFormat } from '../types/platform';
 
 type SortKey = 'populares' | 'avaliados' | 'recentes' | 'atualizados';
@@ -31,27 +32,50 @@ export function CatalogPage() {
     });
   }, [selectedGenre]);
 
-  const filtered = useMemo(() => {
-    const q = queryText.trim().toLowerCase();
-    return works
+  const searchResult = useMemo(() => {
+    const base = works
       .filter((w) => w.moderationStatus === 'approved')
       .filter((w) => {
         if (selectedFormat !== 'all' && w.format !== selectedFormat) return false;
         if (selectedGenre !== 'all' && !w.genres.includes(selectedGenre)) return false;
         if (selectedStatus !== 'all' && w.publicationStatus !== selectedStatus) return false;
-        if (q) {
-          const hay = `${w.title} ${w.authorName} ${w.synopsis} ${w.genres.join(' ')}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
         return true;
-      })
-      .sort((a, b) => {
+      });
+
+    const trimmedQuery = queryText.trim();
+    if (!trimmedQuery) {
+      const sorted = [...base].sort((a, b) => {
         if (sortBy === 'populares') return (b.viewsCount || 0) - (a.viewsCount || 0);
         if (sortBy === 'avaliados') return (b.ratingAvg || 0) - (a.ratingAvg || 0);
         if (sortBy === 'recentes') return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
         return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
       });
+      return {
+        works: sorted,
+        isFuzzyFallback: false,
+        bestSuggestionTitle: null as string | null,
+      };
+    }
+
+    const res = searchWorks(base, trimmedQuery);
+    const sorted = [...res.matches].sort((a, b) => {
+      if (Math.abs(b.score - a.score) > 0.01) return b.score - a.score;
+      if (sortBy === 'populares') return (b.work.viewsCount || 0) - (a.work.viewsCount || 0);
+      if (sortBy === 'avaliados') return (b.work.ratingAvg || 0) - (a.work.ratingAvg || 0);
+      if (sortBy === 'recentes') {
+        return String(b.work.createdAt || '').localeCompare(String(a.work.createdAt || ''));
+      }
+      return String(b.work.updatedAt || '').localeCompare(String(a.work.updatedAt || ''));
+    });
+
+    return {
+      works: sorted.map((m) => m.work),
+      isFuzzyFallback: res.isFuzzyFallback,
+      bestSuggestionTitle: res.bestSuggestionTitle,
+    };
   }, [works, queryText, selectedFormat, selectedGenre, selectedStatus, sortBy]);
+
+  const filtered = searchResult.works;
 
   const clearFilters = () => {
     setQueryText('');
@@ -168,6 +192,42 @@ export function CatalogPage() {
           </div>
         </div>
       </section>
+
+      {/* Closest Match Banner for Typos */}
+      {searchResult.isFuzzyFallback && queryText.trim() && (
+        <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs sm:text-sm text-zinc-700 dark:text-zinc-200 flex flex-wrap items-center gap-1.5">
+          <span>
+            Não encontramos exatamente <strong>&ldquo;{queryText.trim()}&rdquo;</strong> — mostrando os nomes mais próximos.
+          </span>
+          {searchResult.bestSuggestionTitle && (
+            <button
+              type="button"
+              onClick={() => setQueryText(searchResult.bestSuggestionTitle!)}
+              className="font-semibold text-rose-500 hover:text-rose-400 underline underline-offset-2"
+            >
+              Você quis dizer &ldquo;{searchResult.bestSuggestionTitle}&rdquo;?
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Closest Match Banner for Typos */}
+      {searchResult.isFuzzyFallback && queryText.trim() && (
+        <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs sm:text-sm text-zinc-700 dark:text-zinc-200 flex flex-wrap items-center gap-1.5">
+          <span>
+            Não encontramos exatamente <strong>&ldquo;{queryText.trim()}&rdquo;</strong> — mostrando os nomes mais próximos.
+          </span>
+          {searchResult.bestSuggestionTitle && (
+            <button
+              type="button"
+              onClick={() => setQueryText(searchResult.bestSuggestionTitle!)}
+              className="font-semibold text-rose-500 hover:text-rose-400 underline underline-offset-2"
+            >
+              Você quis dizer &ldquo;{searchResult.bestSuggestionTitle}&rdquo;?
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Catalog Grid */}
       {filtered.length === 0 ? (

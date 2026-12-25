@@ -269,12 +269,13 @@ export async function inspectAndUploadPdf(
   return { url: payload.url, pageCount };
 }
 
+const REMOVABLE_MEDIA_URL_PATTERN = /^https:\/\/[^/]+\/(?:.*\/)?(cover|chapter|pdf|avatar|banner|asset)\/[a-f0-9-]+\.(jpg|png|webp|pdf)(?:\?.*)?$/i;
+
 export async function deleteUploadedAssets(urls: string[]): Promise<void> {
   const removableUrls = urls.filter(
     (u) =>
       typeof u === 'string' &&
-      (u.startsWith('/uploads/') ||
-        (u.startsWith('https://') && u.includes('/storage/v1/object/public/'))),
+      (u.startsWith('/uploads/') || REMOVABLE_MEDIA_URL_PATTERN.test(u)),
   );
   if (removableUrls.length === 0) return;
   try {
