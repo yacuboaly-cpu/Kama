@@ -561,12 +561,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshCatalog = useCallback(async () => {
     setLoadingCatalog(true);
+    let sdkResolved = false;
+
+    const loadPublicFallback = async () => {
+      if (sdkResolved) return;
+      try {
+        const res = await fetch('/api/catalog/public');
+        if (!res.ok || sdkResolved) return;
+        const data = (await res.json()) as { works?: Work[] };
+        if (sdkResolved || !Array.isArray(data.works) || data.works.length === 0) return;
+        setFirestoreWorks(data.works);
+        setFirestoreWorkIds(new Set(data.works.map((w) => w.id)));
+        setLoadingCatalog(false);
+      } catch {
+        // Ignore fallback failure
+      }
+    };
+
+    const fallbackTimer = window.setTimeout(() => {
+      void loadPublicFallback();
+    }, 3500);
+
     try {
       const worksQ =
         isAdmin || isModerator
           ? query(collection(db, 'works'), limit(60))
           : query(collection(db, 'works'), where('moderationStatus', '==', 'approved'), limit(60));
       const snap = await getDocs(worksQ);
+      sdkResolved = true;
+      window.clearTimeout(fallbackTimer);
+
       const list: Work[] = [];
       const ids = new Set<string>();
       snap.forEach((d) => {
@@ -603,8 +627,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCategories(cats);
       }
     } catch (err) {
-      console.warn('Erro ao carregar catálogo do Firestore, mantendo catálogo inicial:', err);
+      window.clearTimeout(fallbackTimer);
+      console.warn('Erro ao carregar catálogo do Firestore, tentando fallback público:', err);
+      await loadPublicFallback();
     } finally {
+      window.clearTimeout(fallbackTimer);
       setLoadingCatalog(false);
     }
   }, [isAdmin, isModerator]);

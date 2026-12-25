@@ -298,7 +298,7 @@ export const DEMO_COMIC_SCENES: Record<string, ComicSceneBlueprint> = {
 };
 
 export function getDemoChaptersForWork(work: Work): Chapter[] {
-  const mode = work.format === 'manga' ? 'horizontal' : 'vertical';
+  const mode = 'vertical';
   const count = work.chaptersCount || 3;
   const titles = [
     'O Primeiro Sinal',

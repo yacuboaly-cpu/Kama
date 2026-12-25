@@ -5,8 +5,11 @@ import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-const MAX_CANVAS_EDGE = 4096;
-const MAX_CANVAS_PIXELS = 12_000_000;
+// High-sharpness limits paired with lossless PNG blobs + windowed unloading
+// Keeps small manga text razor-sharp at 200-300% zoom without GPU canvas tile glitches.
+const MAX_CANVAS_EDGE = 3600;
+const MAX_CANVAS_PIXELS = 8_000_000;
+const MIN_SHARP_RENDER_WIDTH = 1440;
 const FETCH_TIMEOUT_MS = 30_000;
 
 interface PdfChapterRendererProps {
@@ -48,6 +51,23 @@ function isCancellationError(err: unknown): boolean {
   return name === 'RenderingCancelledException' || name === 'AbortException';
 }
 
+function canvasToImageBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      // Use lossless PNG so tiny manga speech-bubble lettering and black ink stay razor-sharp
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+          return;
+        }
+        canvas.toBlob((jpegBlob) => resolve(jpegBlob), 'image/jpeg', 0.96);
+      }, 'image/png');
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function PdfSinglePageCanvas({
   pdfDoc,
   pdfUrl,
@@ -65,29 +85,55 @@ function PdfSinglePageCanvas({
   eager: boolean;
   onVisible?: (idx: number) => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [shouldRender, setShouldRender] = useState(eager);
-  const [rendered, setRendered] = useState(false);
+  const blobUrlRef = useRef<string | null>(null);
+
+  const [inRenderWindow, setInRenderWindow] = useState(eager);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number>(0.707); // A4 portrait fallback
   const [renderError, setRenderError] = useState('');
   const [slowWarning, setSlowWarning] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
-  // Lazy-activate pages in vertical mode to keep mobile memory low
+  // Release any active object URL helper
+  const revokeImageUrl = () => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+  };
+
+  // Windowed lazy loading + offscreen unloading in vertical mode
+  // Keeps mobile GPU/RAM bounded even on 80+ page chapters.
   useEffect(() => {
-    if (eager || shouldRender || !containerRef.current) return;
-    const observer = new IntersectionObserver(
+    if (mode !== 'vertical' || !containerRef.current) return;
+
+    const loadObserver = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setShouldRender(true);
-          observer.disconnect();
+          setInRenderWindow(true);
         }
       },
-      { rootMargin: '900px 0px' },
+      { rootMargin: '1600px 0px' },
     );
-    observer.observe(containerRef.current);
-    return () => observer.disconnect();
-  }, [eager, shouldRender]);
+
+    const unloadObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.every((e) => !e.isIntersecting) && !eager) {
+          setInRenderWindow(false);
+        }
+      },
+      { rootMargin: '3200px 0px' },
+    );
+
+    loadObserver.observe(containerRef.current);
+    unloadObserver.observe(containerRef.current);
+
+    return () => {
+      loadObserver.disconnect();
+      unloadObserver.disconnect();
+    };
+  }, [mode, eager]);
 
   // Report visible page in vertical scroll mode
   useEffect(() => {
@@ -106,8 +152,14 @@ function PdfSinglePageCanvas({
     return () => observer.disconnect();
   }, [mode, pageNumber, onVisible]);
 
+  // Render PDF page offscreen, convert to crisp Blob <img>, and free canvas immediately.
+  // Avoids stacking live GPU <canvas> surfaces which cause square white tile glitches on Android.
   useEffect(() => {
-    if (!shouldRender) return;
+    if (!inRenderWindow) {
+      revokeImageUrl();
+      setImageUrl(null);
+      return;
+    }
 
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | null = null;
@@ -120,36 +172,48 @@ function PdfSinglePageCanvas({
     setSlowWarning(false);
 
     async function renderPage() {
-      const targetCanvas = canvasRef.current;
       const container = containerRef.current;
-      if (!targetCanvas || !container) return;
+      if (!container) return;
 
       const page = await pdfDoc.getPage(pageNumber);
       if (cancelled) return;
 
       const baseViewport = page.getViewport({ scale: 1 });
-      const availableWidth = container.clientWidth || Math.min(window.innerWidth - 24, 760);
+      if (baseViewport.width > 0 && baseViewport.height > 0) {
+        setAspectRatio(baseViewport.width / baseViewport.height);
+      }
+
+      const availableWidth = container.clientWidth || Math.min(window.innerWidth - 16, 780);
       const maxWidth =
         mode === 'vertical'
           ? Math.min(availableWidth, 820)
-          : Math.min(availableWidth, 740);
-      const targetWidth = Math.max(200, maxWidth) * zoomScale;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const { cssScale, renderScale } = getSafeScale(
+          : Math.min(availableWidth, 780);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      // Guarantee sharp text on narrow phone screens even when pinch-zoomed up to 300%
+      const desiredRenderWidth = Math.max(
+        MIN_SHARP_RENDER_WIDTH,
+        Math.max(200, maxWidth) * dpr,
+      ) * Math.max(1, zoomScale);
+
+      const { renderScale } = getSafeScale(
         baseViewport.width,
         baseViewport.height,
-        targetWidth,
-        dpr,
+        desiredRenderWidth,
+        1,
       );
 
-      const viewport = page.getViewport({ scale: cssScale });
       const renderViewport = page.getViewport({ scale: renderScale });
 
-      // Render onto a fresh offscreen canvas so pdfjs-dist v6 never collides
-      // with an existing Canvas2D context or a previously cancelling render task.
+      // Render onto a fresh offscreen canvas filled with solid white so transparent PDFs
+      // never show dark gaps or compositing artifacts.
       scratchCanvas = document.createElement('canvas');
       scratchCanvas.width = Math.max(1, Math.floor(renderViewport.width));
       scratchCanvas.height = Math.max(1, Math.floor(renderViewport.height));
+      const scratchCtx = scratchCanvas.getContext('2d');
+      if (scratchCtx) {
+        scratchCtx.fillStyle = '#ffffff';
+        scratchCtx.fillRect(0, 0, scratchCanvas.width, scratchCanvas.height);
+      }
 
       renderTask = page.render({
         canvas: scratchCanvas,
@@ -159,28 +223,30 @@ function PdfSinglePageCanvas({
       await renderTask.promise;
       if (cancelled) return;
 
-      const visibleCanvas = canvasRef.current;
-      if (!visibleCanvas) return;
+      // Convert offscreen canvas to lightweight compressed image blob to avoid live GPU canvas tiling bugs
+      const blob = await canvasToImageBlob(scratchCanvas);
+      if (cancelled) return;
 
-      visibleCanvas.width = scratchCanvas.width;
-      visibleCanvas.height = scratchCanvas.height;
-      visibleCanvas.style.width = `${Math.floor(viewport.width)}px`;
-      visibleCanvas.style.height = `${Math.floor(viewport.height)}px`;
-
-      const visibleCtx = visibleCanvas.getContext('2d');
-      if (!visibleCtx) {
-        throw new Error('Não foi possível inicializar o canvas de leitura.');
+      let nextUrl: string | null = null;
+      if (blob) {
+        nextUrl = URL.createObjectURL(blob);
+      } else {
+        nextUrl = scratchCanvas.toDataURL('image/png');
       }
-      visibleCtx.drawImage(scratchCanvas, 0, 0);
 
-      // Release temporary buffer immediately
+      // Immediately free offscreen canvas memory
       scratchCanvas.width = 0;
       scratchCanvas.height = 0;
       scratchCanvas = null;
 
       window.clearTimeout(slowTimer);
       setSlowWarning(false);
-      setRendered(true);
+
+      revokeImageUrl();
+      if (nextUrl.startsWith('blob:')) {
+        blobUrlRef.current = nextUrl;
+      }
+      setImageUrl(nextUrl);
     }
 
     renderPage().catch((err) => {
@@ -211,7 +277,14 @@ function PdfSinglePageCanvas({
         scratchCanvas = null;
       }
     };
-  }, [pdfDoc, pageNumber, zoomScale, mode, shouldRender, retryCount]);
+  }, [pdfDoc, pageNumber, zoomScale, mode, inRenderWindow, retryCount]);
+
+  // Revoke object URL on unmount
+  useEffect(() => {
+    return () => {
+      revokeImageUrl();
+    };
+  }, []);
 
   if (renderError) {
     return (
@@ -224,7 +297,8 @@ function PdfSinglePageCanvas({
           <button
             type="button"
             onClick={() => {
-              setRendered(false);
+              revokeImageUrl();
+              setImageUrl(null);
               setRenderError('');
               setRetryCount((c) => c + 1);
             }}
@@ -249,34 +323,46 @@ function PdfSinglePageCanvas({
 
   return (
     <div ref={containerRef} className="w-full flex flex-col items-center">
-      <div className="relative flex justify-center w-full">
-        {!rendered && (
-          <div className="w-full max-w-xl h-96 bg-[#13151C] animate-pulse rounded flex flex-col items-center justify-center gap-3 px-4 text-center">
-            <span className="text-xs text-zinc-400">
-              {shouldRender
-                ? `Renderizando página ${pageNumber}...`
-                : `Página ${pageNumber} aguardando rolagem...`}
-            </span>
-            {slowWarning && (
-              <a
-                href={pdfUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B0C10] border border-white/15 text-xs text-zinc-200 hover:border-rose-500/40"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Abrir PDF diretamente</span>
-              </a>
-            )}
-          </div>
-        )}
-        <canvas
-          ref={canvasRef}
-          className={`block bg-white shadow-lg max-w-full h-auto ${mode === 'horizontal' ? 'rounded-lg' : ''} ${
-            rendered ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt={`Página ${pageNumber}`}
+          draggable={false}
+          decoding="async"
+          className={`block select-none max-w-full h-auto ${
+            mode === 'horizontal'
+              ? 'max-h-[82vh] w-auto mx-auto object-contain rounded-lg shadow-lg'
+              : 'w-full'
           }`}
+          style={
+            zoomScale !== 1
+              ? { width: `${Math.round(zoomScale * 100)}%`, maxWidth: 'none' }
+              : undefined
+          }
         />
-      </div>
+      ) : (
+        <div
+          className="w-full max-w-3xl bg-[#13151C] flex flex-col items-center justify-center gap-3 px-4 text-center"
+          style={{ aspectRatio: String(aspectRatio) }}
+        >
+          <span className="text-xs text-zinc-500">
+            {inRenderWindow
+              ? `Carregando página ${pageNumber}...`
+              : `Página ${pageNumber}`}
+          </span>
+          {slowWarning && (
+            <a
+              href={pdfUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B0C10] border border-white/15 text-xs text-zinc-200 hover:border-rose-500/40"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Abrir PDF diretamente</span>
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 }

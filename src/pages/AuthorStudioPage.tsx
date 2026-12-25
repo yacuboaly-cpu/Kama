@@ -83,6 +83,9 @@ export function AuthorStudioPage() {
   const [ageRating, setAgeRating] = useState<AgeRating>('+12');
   const [pubStatus, setPubStatus] = useState<PublicationStatus>('ongoing');
   const [monetizationTier, setMonetizationTier] = useState<MonetizationTier>('free');
+  const [workInitialType, setWorkInitialType] = useState<ChapterContentType>('images');
+  const [workImageUrls, setWorkImageUrls] = useState<string[]>([]);
+  const [uploadingWorkImages, setUploadingWorkImages] = useState(false);
   const [workPdfUrl, setWorkPdfUrl] = useState('');
   const [workPdfPageCount, setWorkPdfPageCount] = useState(0);
   const [workPdfFileName, setWorkPdfFileName] = useState('');
@@ -351,6 +354,52 @@ export function AuthorStudioPage() {
     setWorkPdfFileName('');
   };
 
+  const handleWorkImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    if (workImageUrls.length + files.length > LIMITS.maxPagesPerChapter) {
+      setErrorMsg(`Máximo de ${LIMITS.maxPagesPerChapter} páginas por capítulo.`);
+      e.target.value = '';
+      return;
+    }
+    setErrorMsg('');
+    setStatusMsg('');
+    setUploadingWorkImages(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of files) {
+        const url = await uploadValidatedImage(file, 'chapter', platformSettings.maxImageSizeMb);
+        uploaded.push(url);
+      }
+      setWorkImageUrls((prev) => [...prev, ...uploaded]);
+      setStatusMsg(`${uploaded.length} página(s) otimizada(s) e pronta(s) para publicar!`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao enviar páginas em imagem.');
+    } finally {
+      setUploadingWorkImages(false);
+      e.target.value = '';
+    }
+  };
+
+  const moveWorkPage = (index: number, delta: number) => {
+    setWorkImageUrls((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const handleRemoveWorkImage = async (index: number) => {
+    const removedUrl = workImageUrls[index];
+    setWorkImageUrls((prev) => prev.filter((_, i) => i !== index));
+    if (removedUrl) {
+      await deleteUploadedAssets([removedUrl]);
+    }
+  };
+
   const startEditWork = (w: Work) => {
     setEditingWork(w);
     setTitle(w.title);
@@ -376,6 +425,8 @@ export function AuthorStudioPage() {
     setAgeRating('+12');
     setPubStatus('ongoing');
     setMonetizationTier('free');
+    setWorkInitialType('images');
+    setWorkImageUrls([]);
     setWorkPdfUrl('');
     setWorkPdfPageCount(0);
     setWorkPdfFileName('');
@@ -476,13 +527,16 @@ export function AuthorStudioPage() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        let createdWithPdf = false;
-        if (workPdfUrl) {
+        let createdInitialMode: 'pdf' | 'images' | null = null;
+        let initialPageCount = 0;
+
+        if (workInitialType === 'pdf' && workPdfUrl) {
           const chId = generateSafeId('ch');
           const cleanPdfChTitle = sanitizeText(
             workPdfChapterTitle || 'Capítulo 1 — Completo',
             LIMITS.chapterTitleMax,
           );
+          initialPageCount = Math.max(1, workPdfPageCount);
           await setDoc(doc(db, 'works', workId, 'chapters', chId), {
             id: chId,
             workId,
@@ -492,7 +546,7 @@ export function AuthorStudioPage() {
             readingMode: workPdfReadingMode,
             contentType: 'pdf',
             pdfUrl: workPdfUrl,
-            pageCount: Math.max(1, workPdfPageCount),
+            pageCount: initialPageCount,
             pageUrls: [],
             viewsCount: 0,
             isLocked: false,
@@ -504,7 +558,36 @@ export function AuthorStudioPage() {
             chaptersCount: 1,
             updatedAt: serverTimestamp(),
           });
-          createdWithPdf = true;
+          createdInitialMode = 'pdf';
+        } else if (workInitialType === 'images' && workImageUrls.length > 0) {
+          const chId = generateSafeId('ch');
+          const cleanImgChTitle = sanitizeText(
+            workPdfChapterTitle || 'Capítulo 1',
+            LIMITS.chapterTitleMax,
+          );
+          const safePages = workImageUrls.slice(0, LIMITS.maxPagesPerChapter);
+          initialPageCount = safePages.length;
+          await setDoc(doc(db, 'works', workId, 'chapters', chId), {
+            id: chId,
+            workId,
+            authorId: firebaseUser.uid,
+            number: 1,
+            title: cleanImgChTitle,
+            readingMode: workPdfReadingMode,
+            contentType: 'images',
+            pageCount: initialPageCount,
+            pageUrls: safePages,
+            viewsCount: 0,
+            isLocked: false,
+            coinCost: 0,
+            publishedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'works', workId), {
+            chaptersCount: 1,
+            updatedAt: serverTimestamp(),
+          });
+          createdInitialMode = 'images';
         }
 
         await recordAuditLog({
@@ -513,19 +596,23 @@ export function AuthorStudioPage() {
           targetType: 'work',
           targetId: workId,
           workId,
-          details: createdWithPdf
-            ? `Obra em PDF criada: "${cleanTitle}" (${workPdfPageCount} páginas).`
+          details: createdInitialMode
+            ? `Obra em ${createdInitialMode.toUpperCase()} criada: "${cleanTitle}" (${initialPageCount} páginas).`
             : `Obra criada: "${cleanTitle}"`,
         });
 
         setStatusMsg(
-          createdWithPdf
+          createdInitialMode === 'pdf'
             ? isAdmin || isSuperAdmin
-              ? `Obra "${cleanTitle}" publicada em PDF (${workPdfPageCount} páginas) e aprovada!`
-              : `Obra "${cleanTitle}" em PDF (${workPdfPageCount} páginas) enviada para aprovação da moderação!`
-            : isAdmin || isSuperAdmin
-              ? 'Obra publicada e aprovada!'
-              : 'Obra criada e enviada para aprovação da moderação! Você já pode adicionar capítulos.',
+              ? `Obra "${cleanTitle}" publicada em PDF (${initialPageCount} páginas) e aprovada!`
+              : `Obra "${cleanTitle}" em PDF (${initialPageCount} páginas) enviada para aprovação da moderação!`
+            : createdInitialMode === 'images'
+              ? isAdmin || isSuperAdmin
+                ? `Obra "${cleanTitle}" publicada com ${initialPageCount} página(s) em imagem e aprovada!`
+                : `Obra "${cleanTitle}" com ${initialPageCount} página(s) em imagem enviada para aprovação da moderação!`
+              : isAdmin || isSuperAdmin
+                ? 'Obra publicada e aprovada!'
+                : 'Obra criada e enviada para aprovação da moderação! Você já pode adicionar capítulos.',
         );
       }
       resetWorkForm();
@@ -709,7 +796,7 @@ export function AuthorStudioPage() {
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold min-h-[40px]"
           >
             <BookPlus className="w-4 h-4" />
-            <span>Nova Obra / PDF</span>
+            <span>Nova Obra</span>
           </button>
           <button
             type="button"
@@ -881,7 +968,7 @@ export function AuthorStudioPage() {
                         resetChapterForm();
                         setTargetWorkId(w.id);
                         setChapterNum((w.chaptersCount || 0) + 1);
-                        setReadingMode(w.format === 'manga' ? 'horizontal' : 'vertical');
+                        setReadingMode('vertical');
                         setActiveTab('new-chapter');
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold min-h-[38px]"
@@ -929,7 +1016,7 @@ export function AuthorStudioPage() {
                   const nextFormat = e.target.value as WorkFormat;
                   setFormat(nextFormat);
                   if (!editingWork) {
-                    setWorkPdfReadingMode(nextFormat === 'manga' ? 'horizontal' : 'vertical');
+                    setWorkPdfReadingMode('vertical');
                   }
                 }}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-50 dark:bg-[#0B0C10] border border-zinc-200 dark:border-white/10 text-sm"
@@ -1058,90 +1145,197 @@ export function AuthorStudioPage() {
 
           {!editingWork && (
             <div className="p-4 sm:p-5 rounded-xl bg-zinc-50 dark:bg-[#0B0C10] border border-zinc-200 dark:border-white/10 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-                    <FileText className="w-4 h-4 text-rose-500 shrink-0" />
-                    <span>Publicar obra em PDF (opcional)</span>
-                  </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Envie o PDF completo ou o Capítulo 1 agora (máximo {platformSettings.maxPdfSizeMb} MB). O leitor exibirá todas as páginas em alta qualidade e você poderá enviar outros capítulos depois.
-                  </p>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
+                  <Images className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>Publicar Capítulo 1 agora (opcional)</span>
                 </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Escolha <strong>Imagens</strong> (recomendado — comprimidas automaticamente para WebP, rendendo muito mais espaço) ou <strong>PDF</strong>. Você também pode publicar novos capítulos depois.
+                </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#13151C] border border-dashed border-zinc-300 dark:border-white/20 text-xs font-semibold cursor-pointer hover:border-rose-500/50 transition-colors min-h-[42px]">
-                  <Upload className="w-4 h-4 text-rose-500" />
-                  <span>
-                    {uploadingWorkPdf
-                      ? 'Validando páginas do PDF...'
-                      : workPdfUrl
-                        ? 'Substituir arquivo PDF'
-                        : 'Selecionar PDF da obra'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    onChange={handleWorkPdfUpload}
-                    disabled={uploadingWorkPdf}
-                    className="hidden"
-                  />
-                </label>
-
-                {workPdfUrl && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveWorkPdf}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remover PDF</span>
-                  </button>
-                )}
+              <div className="grid grid-cols-2 gap-3 max-w-md">
+                <button
+                  type="button"
+                  onClick={() => setWorkInitialType('images')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors min-h-[42px] ${
+                    workInitialType === 'images'
+                      ? 'bg-rose-600 border-rose-500 text-white'
+                      : 'bg-white dark:bg-[#13151C] border-zinc-200 dark:border-white/10 text-zinc-500'
+                  }`}
+                >
+                  <Images className="w-4 h-4 shrink-0" />
+                  <span>Imagens (WebP)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkInitialType('pdf')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors min-h-[42px] ${
+                    workInitialType === 'pdf'
+                      ? 'bg-rose-600 border-rose-500 text-white'
+                      : 'bg-white dark:bg-[#13151C] border-zinc-200 dark:border-white/10 text-zinc-500'
+                  }`}
+                >
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>Documento PDF</span>
+                </button>
               </div>
 
-              {workPdfUrl && (
-                <div className="space-y-3 pt-1">
-                  <div className="p-3 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-4 h-4 text-rose-500 shrink-0" />
-                      <span className="text-zinc-800 dark:text-zinc-200 truncate">
-                        {workPdfFileName || workPdfUrl}
+              {workInitialType === 'images' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#13151C] border border-dashed border-zinc-300 dark:border-white/20 text-xs font-semibold cursor-pointer hover:border-rose-500/50 transition-colors min-h-[42px]">
+                      <Upload className="w-4 h-4 text-rose-500" />
+                      <span>
+                        {uploadingWorkImages
+                          ? 'Otimizando e enviando...'
+                          : workImageUrls.length > 0
+                            ? 'Adicionar mais páginas'
+                            : 'Selecionar imagens (JPG/PNG/WEBP)'}
                       </span>
-                    </div>
-                    <span className="text-emerald-500 font-mono-num shrink-0">
-                      {workPdfPageCount} {workPdfPageCount === 1 ? 'página' : 'páginas'}
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleWorkImagesUpload}
+                        disabled={uploadingWorkImages}
+                        className="hidden"
+                      />
+                    </label>
+                    <span className="text-[11px] text-zinc-500">
+                      Até {platformSettings.maxImageSizeMb} MB por imagem (máx. {LIMITS.maxPagesPerChapter} páginas)
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-500">
-                        Título do capítulo/volume inicial
-                      </label>
+                  {workImageUrls.length > 0 && (
+                    <div className="space-y-3 pt-1">
+                      <div className="text-xs text-zinc-400 tabular-nums">
+                        {workImageUrls.length} página(s) prontas (use as setas para reordenar):
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {workImageUrls.map((url, idx) => (
+                          <div
+                            key={`${url}_${idx}`}
+                            className="rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 p-2 space-y-2"
+                          >
+                            <img
+                              src={url}
+                              alt={`Página ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-28 object-cover rounded"
+                            />
+                            <div className="flex items-center justify-between text-xs text-zinc-400">
+                              <span className="font-mono-num">#{idx + 1}</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => moveWorkPage(idx, -1)}
+                                  className="p-1 hover:text-white"
+                                  aria-label="Mover para cima"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveWorkPage(idx, 1)}
+                                  className="p-1 hover:text-white"
+                                  aria-label="Mover para baixo"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveWorkImage(idx)}
+                                  className="p-1 hover:text-rose-500"
+                                  aria-label="Remover página"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#13151C] border border-dashed border-zinc-300 dark:border-white/20 text-xs font-semibold cursor-pointer hover:border-rose-500/50 transition-colors min-h-[42px]">
+                      <Upload className="w-4 h-4 text-rose-500" />
+                      <span>
+                        {uploadingWorkPdf
+                          ? 'Validando páginas do PDF...'
+                          : workPdfUrl
+                            ? 'Substituir arquivo PDF'
+                            : `Selecionar PDF (máx. ${platformSettings.maxPdfSizeMb} MB)`}
+                      </span>
                       <input
-                        type="text"
-                        maxLength={LIMITS.chapterTitleMax}
-                        value={workPdfChapterTitle}
-                        onChange={(e) => setWorkPdfChapterTitle(e.target.value)}
-                        placeholder="Ex: Volume Único ou Capítulo 1"
-                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 text-xs"
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        onChange={handleWorkPdfUpload}
+                        disabled={uploadingWorkPdf}
+                        className="hidden"
                       />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-500">
-                        Modo de leitura padrão do PDF
-                      </label>
-                      <select
-                        value={workPdfReadingMode}
-                        onChange={(e) => setWorkPdfReadingMode(e.target.value as ReadingMode)}
-                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 text-xs"
+                    </label>
+
+                    {workPdfUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveWorkPdf}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
                       >
-                        <option value="vertical">Vertical contínuo (Webtoon)</option>
-                        <option value="horizontal">Horizontal por página (Mangá)</option>
-                      </select>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remover PDF</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {workPdfUrl && (
+                    <div className="p-3 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+                        <span className="text-zinc-800 dark:text-zinc-200 truncate">
+                          {workPdfFileName || workPdfUrl}
+                        </span>
+                      </div>
+                      <span className="text-emerald-500 font-mono-num shrink-0">
+                        {workPdfPageCount} {workPdfPageCount === 1 ? 'página' : 'páginas'}
+                      </span>
                     </div>
+                  )}
+                </div>
+              )}
+
+              {(workInitialType === 'pdf' ? Boolean(workPdfUrl) : workImageUrls.length > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-zinc-500">
+                      Título do capítulo/volume inicial
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={LIMITS.chapterTitleMax}
+                      value={workPdfChapterTitle}
+                      onChange={(e) => setWorkPdfChapterTitle(e.target.value)}
+                      placeholder="Ex: Volume Único ou Capítulo 1"
+                      className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-zinc-500">
+                      Modo de leitura padrão
+                    </label>
+                    <select
+                      value={workPdfReadingMode}
+                      onChange={(e) => setWorkPdfReadingMode(e.target.value as ReadingMode)}
+                      className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 text-xs"
+                    >
+                      <option value="vertical">Vertical contínuo (Webtoon)</option>
+                      <option value="horizontal">Horizontal por página (Mangá)</option>
+                    </select>
                   </div>
                 </div>
               )}
@@ -1151,16 +1345,18 @@ export function AuthorStudioPage() {
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
-              disabled={submitting || uploadingWorkPdf}
+              disabled={submitting || uploadingWorkPdf || uploadingWorkImages}
               className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-semibold min-h-[44px]"
             >
               {submitting
                 ? 'Salvando...'
                 : editingWork
                   ? 'Atualizar Obra'
-                  : workPdfUrl
+                  : workInitialType === 'pdf' && workPdfUrl
                     ? 'Publicar Obra em PDF'
-                    : 'Publicar Obra'}
+                    : workInitialType === 'images' && workImageUrls.length > 0
+                      ? `Publicar Obra (${workImageUrls.length} pág.)`
+                      : 'Publicar Obra'}
             </button>
             {editingWork && (
               <button

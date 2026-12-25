@@ -51,6 +51,9 @@ export interface TranslationDictionary {
     commentsTitle: string;
     postComment: string;
     reply: string;
+    fullscreen: string;
+    exitFullscreen: string;
+    resetZoom: string;
   };
   footer: {
     tagline: string;
@@ -110,6 +113,9 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationDictionary> = {
       commentsTitle: 'Comentários do capítulo',
       postComment: 'Publicar comentário',
       reply: 'Responder',
+      fullscreen: 'Tela cheia',
+      exitFullscreen: 'Sair da tela cheia',
+      resetZoom: 'Resetar zoom',
     },
     footer: {
       tagline: 'Publicação independente e leitura digital de mangás, manhwas, manhuas e webtoons.',
@@ -167,6 +173,9 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationDictionary> = {
       commentsTitle: 'Chapter comments',
       postComment: 'Post comment',
       reply: 'Reply',
+      fullscreen: 'Fullscreen',
+      exitFullscreen: 'Exit fullscreen',
+      resetZoom: 'Reset zoom',
     },
     footer: {
       tagline: 'Independent publishing and digital reading for manga, manhwa, manhua, and webtoons.',

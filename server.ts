@@ -404,6 +404,7 @@ type FirestoreFieldValue = {
   stringValue?: string;
   integerValue?: string;
   doubleValue?: number;
+  booleanValue?: boolean;
   timestampValue?: string;
   arrayValue?: { values?: FirestoreFieldValue[] };
 };
@@ -806,6 +807,85 @@ async function startServer() {
       maxPdfSizeMb: currentLimits.maxPdfSizeMb,
       storage,
     });
+  });
+
+  // Same-origin cached public catalog fallback for slow/VPN/tracking-protected browsers
+  let publicCatalogCache: { works: Record<string, unknown>[]; expiresAt: number } | null = null;
+  app.get('/api/catalog/public', async (_req: Request, res: Response) => {
+    if (publicCatalogCache && Date.now() < publicCatalogCache.expiresAt) {
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.json({ works: publicCatalogCache.works });
+      return;
+    }
+    const base = getFirestoreRestBase();
+    if (!base) {
+      res.json({ works: [] });
+      return;
+    }
+    try {
+      const response = await fetch(`${base}:runQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'works' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'moderationStatus' },
+                op: 'EQUAL',
+                value: { stringValue: 'approved' },
+              },
+            },
+            limit: 60,
+          },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        res.json({ works: publicCatalogCache?.works || [] });
+        return;
+      }
+      const rows = (await response.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, FirestoreFieldValue> };
+      }>;
+      const works: Record<string, unknown>[] = [];
+      for (const row of rows) {
+        const docName = row.document?.name || '';
+        const id = docName.split('/').pop() || '';
+        const fields = row.document?.fields;
+        if (!WORK_ID_PATTERN.test(id) || fsStr(fields, 'moderationStatus') !== 'approved') continue;
+        works.push({
+          id,
+          title: fsStr(fields, 'title'),
+          authorId: fsStr(fields, 'authorId'),
+          authorName: fsStr(fields, 'authorName'),
+          synopsis: fsStr(fields, 'synopsis'),
+          coverUrl: fsStr(fields, 'coverUrl'),
+          ...(fsStr(fields, 'bannerUrl') ? { bannerUrl: fsStr(fields, 'bannerUrl') } : {}),
+          format: fsStr(fields, 'format') || 'webtoon',
+          genres: fsStrArray(fields, 'genres'),
+          ageRating: fsStr(fields, 'ageRating') || 'Livre',
+          publicationStatus: fsStr(fields, 'publicationStatus') || 'ongoing',
+          moderationStatus: 'approved',
+          featured: Boolean(fields?.featured?.booleanValue),
+          chaptersCount: fsNum(fields, 'chaptersCount'),
+          viewsCount: fsNum(fields, 'viewsCount'),
+          favoritesCount: fsNum(fields, 'favoritesCount'),
+          ratingSum: fsNum(fields, 'ratingSum'),
+          ratingCount: fsNum(fields, 'ratingCount'),
+          ratingAvg: fsNum(fields, 'ratingAvg'),
+          monetizationTier: fsStr(fields, 'monetizationTier') || 'free',
+          coinPricePerChapter: fsNum(fields, 'coinPricePerChapter'),
+          createdAt: fsIsoDate(fields, 'createdAt'),
+          updatedAt: fsIsoDate(fields, 'updatedAt'),
+        });
+      }
+      publicCatalogCache = { works, expiresAt: Date.now() + 60 * 1000 };
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.json({ works });
+    } catch {
+      res.json({ works: publicCatalogCache?.works || [] });
+    }
   });
 
   app.put(
