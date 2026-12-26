@@ -636,11 +636,9 @@ export function AuthorStudioPage() {
       return;
     }
 
-    const cleanChTitle = sanitizeText(chapterTitle, LIMITS.chapterTitleMax);
-    if (!cleanChTitle) {
-      setErrorMsg('Informe o título do capítulo.');
-      return;
-    }
+    const resolvedChapterNum = Math.max(0, Number(chapterNum) || 1);
+    const cleanChTitle =
+      sanitizeText(chapterTitle, LIMITS.chapterTitleMax) || `Capítulo ${resolvedChapterNum}`;
 
     if (contentType === 'pdf' && !pdfUrl) {
       setErrorMsg('Envie um arquivo PDF válido para este capítulo.');
@@ -667,7 +665,7 @@ export function AuthorStudioPage() {
         }
 
         await updateDoc(doc(db, 'works', selectedWork.id, 'chapters', editingChapter.id), {
-          number: Math.max(0, Number(chapterNum) || 1),
+          number: resolvedChapterNum,
           title: cleanChTitle,
           readingMode,
           contentType,
@@ -698,7 +696,7 @@ export function AuthorStudioPage() {
           id: chId,
           workId: selectedWork.id,
           authorId: selectedWork.authorId,
-          number: Math.max(0, Number(chapterNum) || 1),
+          number: resolvedChapterNum,
           title: cleanChTitle,
           readingMode,
           contentType,
@@ -1313,14 +1311,14 @@ export function AuthorStudioPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-zinc-500">
-                      Título do capítulo/volume inicial
+                      Título do capítulo/volume inicial (opcional)
                     </label>
                     <input
                       type="text"
                       maxLength={LIMITS.chapterTitleMax}
                       value={workPdfChapterTitle}
                       onChange={(e) => setWorkPdfChapterTitle(e.target.value)}
-                      placeholder="Ex: Volume Único ou Capítulo 1"
+                      placeholder="Ex: Volume Único ou deixe em branco"
                       className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13151C] border border-zinc-200 dark:border-white/10 text-xs"
                     />
                   </div>
@@ -1449,14 +1447,15 @@ export function AuthorStudioPage() {
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="text-xs font-medium text-zinc-500">Título do capítulo</label>
+                  <label className="text-xs font-medium text-zinc-500">
+                    Título do capítulo (opcional)
+                  </label>
                   <input
                     type="text"
-                    required
                     maxLength={LIMITS.chapterTitleMax}
                     value={chapterTitle}
                     onChange={(e) => setChapterTitle(e.target.value)}
-                    placeholder="Ex: O Despertar na Torre"
+                    placeholder={`Opcional — se ficar em branco, será "Capítulo ${Math.max(0, Number(chapterNum) || 1)}"`}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-50 dark:bg-[#0B0C10] border border-zinc-200 dark:border-white/10 text-sm"
                   />
                 </div>

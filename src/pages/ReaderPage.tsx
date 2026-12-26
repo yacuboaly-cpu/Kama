@@ -393,12 +393,12 @@ export function ReaderPage({ workId, chapterId }: { workId: string; chapterId: s
       ref={readerRootRef}
       className={
         isFullscreen
-          ? 'fixed inset-0 z-50 h-dvh w-screen overflow-y-auto overflow-x-hidden bg-[#07080B] text-zinc-100 flex flex-col'
+          ? `fixed inset-0 z-50 h-dvh w-screen overflow-y-auto ${mode === 'vertical' && isPinchZoomed ? 'overflow-x-auto' : 'overflow-x-hidden'} bg-[#07080B] text-zinc-100 flex flex-col`
           : 'min-h-screen bg-[#07080B] text-zinc-100 flex flex-col'
       }
     >
       {showControls && (
-        <header className="sticky top-0 z-40 bg-[#0B0C10]/95 backdrop-blur-md border-b border-white/10">
+        <header className={`sticky top-0 left-0 z-40 w-full max-w-[100vw] bg-[#0B0C10]/95 backdrop-blur-md border-b border-white/10`}>
           <div className="h-14 px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <button
@@ -597,14 +597,16 @@ export function ReaderPage({ workId, chapterId }: { workId: string; chapterId: s
       )}
 
       {/* Reading Canvas */}
-      <main className={`flex-1 w-full ${isPinchZoomed || isFullscreen ? 'overflow-x-hidden' : ''}`}>
+      <main className={`flex-1 w-full ${mode === 'horizontal' && isPinchZoomed ? 'overflow-x-hidden' : ''}`}>
         {isPdf && chapter.pdfUrl ? (
           <div
             className={
               mode === 'vertical'
-                ? isFullscreen
-                  ? 'max-w-4xl mx-auto py-0 px-0 sm:px-2'
-                  : 'max-w-3xl mx-auto py-4 px-2 sm:px-4'
+                ? isPinchZoomed
+                  ? 'w-full max-w-none py-0 px-0'
+                  : isFullscreen
+                    ? 'max-w-4xl mx-auto py-0 px-0 sm:px-2'
+                    : 'max-w-3xl mx-auto py-4 px-2 sm:px-4'
                 : `relative max-w-4xl mx-auto ${isFullscreen ? 'px-0 py-0 min-h-dvh' : 'px-2 sm:px-6 py-4 min-h-[82vh]'} flex flex-col items-center justify-center`
             }
           >
@@ -689,10 +691,19 @@ export function ReaderPage({ workId, chapterId }: { workId: string; chapterId: s
             onScaleChange={setPinchScale}
             onSingleTap={handleSingleTap}
           >
-            <div className={isFullscreen ? 'max-w-4xl mx-auto py-0 space-y-0.5' : 'max-w-3xl mx-auto py-4 space-y-1'}>
+            <div
+              className={
+                isPinchZoomed
+                  ? 'w-full max-w-none py-0 space-y-0.5'
+                  : isFullscreen
+                    ? 'max-w-4xl mx-auto py-0 space-y-0.5'
+                    : 'max-w-3xl mx-auto py-4 space-y-1'
+              }
+            >
               {chapter.pageUrls.map((url, idx) => (
                 <div
                   key={idx}
+                  data-page-item
                   onMouseEnter={() => setCurrentPage(idx)}
                   onTouchStart={() => setCurrentPage(idx)}
                 >

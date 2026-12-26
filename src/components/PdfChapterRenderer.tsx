@@ -322,7 +322,7 @@ function PdfSinglePageCanvas({
   }
 
   return (
-    <div ref={containerRef} className="w-full flex flex-col items-center">
+    <div ref={containerRef} data-page-item className="w-full flex flex-col items-center">
       {imageUrl ? (
         <img
           src={imageUrl}
